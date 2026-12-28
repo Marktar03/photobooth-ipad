@@ -13,7 +13,7 @@ struct ContentView: View {
                 stripSection
                 logSection
             }
-            .navigationTitle("Photobooth – prova")
+            .navigationTitle("Photobooth – prova 0.2")
         }
     }
 

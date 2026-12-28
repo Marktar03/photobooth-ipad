@@ -2,6 +2,9 @@ import Foundation
 
 /// Comandi Canon EOS usati per scattare e ricevere le foto.
 enum EOS {
+    static let propImageFormat: UInt32 = 0xD120
+    static let eventPropertyChanged: UInt32 = 0xC189
+    static let destinationCard: UInt32 = 2
     static let setProperty: UInt16 = 0x9110
     static let remoteRelease: UInt16 = 0x910F
     static let setRemoteMode: UInt16 = 0x9114
@@ -22,6 +25,10 @@ enum EOS {
 }
 
 enum PTPCode {
+    static let getStorageIDs: UInt16 = 0x1004
+    static let getObjectHandles: UInt16 = 0x1007
+    static let getObjectInfo: UInt16 = 0x1008
+    static let getObject: UInt16 = 0x1009
     static let ok: UInt16 = 0x2001
     static let notSupported: UInt16 = 0x2005
 }
@@ -39,6 +46,10 @@ struct EOSObject {
     var name: String
     /// true se la foto è nella memoria interna e aspetta il trasferimento.
     var inCameraMemory: Bool
+
+
+
+    var isRAW: Bool { name.lowercased().hasSuffix(".cr2") }
 
     var isJPEG: Bool {
         let n = name.lowercased()
@@ -112,14 +123,39 @@ enum PTP {
         return PTPReply(code: response.u16(6), params: params, data: payload)
     }
 
-    static func objects(inEvents data: Data) -> [EOSObject] {
-        var found: [EOSObject] = []
+    /// Scompone la risposta della Canon nei singoli eventi.
+    static func events(_ data: Data) -> [(type: UInt32, record: Data)] {
+        var found: [(type: UInt32, record: Data)] = []
         var o = 0
         while o + 8 <= data.count {
             let size = Int(data.u32(o))
             let type = data.u32(o + 4)
             guard size >= 8, o + size <= data.count, type != 0 else { break }
-            let record = Data(data.dropFirst(o).prefix(size))
+            found.append((type, Data(data.dropFirst(o).prefix(size))))
+            o += size
+        }
+        return found
+    }
+
+    /// Elenco di numeri a 32 bit preceduto dalla quantità.
+    static func array32(_ data: Data) -> [UInt32] {
+        let n = min(Int(data.u32(0)), max(0, (data.count - 4) / 4))
+        return (0..<n).map { data.u32(4 + $0 * 4) }
+    }
+
+    /// Nome, dimensione e tipo di un file sulla scheda.
+    static func objectInfo(_ data: Data, handle: UInt32) -> EOSObject? {
+        guard data.count > 53, data.u16(4) != 0x3001 else { return nil }
+        let length = Int(data[data.startIndex + 52])
+        let units = (0..<length).map { data.u16(53 + $0 * 2) }.prefix(while: { $0 != 0 })
+        return EOSObject(handle: handle, size: data.u32(8),
+                         name: String(decoding: units, as: UTF16.self), inCameraMemory: false)
+    }
+
+    static func objects(in events: [(type: UInt32, record: Data)]) -> [EOSObject] {
+        var found: [EOSObject] = []
+        for (type, record) in events {
+            let size = record.count
             if type == EOS.eventTransferRequest, size > 0x1C {
                 found.append(EOSObject(handle: record.u32(0x08), size: record.u32(0x14),
                                        name: record.cString(from: 0x1C), inCameraMemory: true))
@@ -127,7 +163,6 @@ enum PTP {
                 found.append(EOSObject(handle: record.u32(0x08), size: record.u32(0x1C),
                                        name: record.cString(from: 0x28), inCameraMemory: false))
             }
-            o += size
         }
         return found
     }
