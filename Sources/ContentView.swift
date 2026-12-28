@@ -1,0 +1,82 @@
+import SwiftUI
+
+struct ContentView: View {
+    @ObservedObject var camera: CanonCamera
+    @ObservedObject var printer: ThermalPrinter
+    @ObservedObject var log: DiagnosticLog
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                cameraSection
+                printerSection
+                stripSection
+                logSection
+            }
+            .navigationTitle("Photobooth – prova")
+        }
+    }
+
+    private var cameraSection: some View {
+        Section("1. Canon") {
+            LabeledContent("Stato", value: camera.status)
+            Button("Collega la Canon") { camera.start() }
+                .disabled(camera.isConnected)
+            Toggle("Autofocus", isOn: $camera.autofocus)
+            Button("Scatta una foto") { Task { await camera.shoot() } }
+                .disabled(!camera.canShoot)
+        }
+    }
+
+    private var printerSection: some View {
+        Section("2. Stampantina") {
+            LabeledContent("Stato", value: printer.status)
+            Button("Collega la stampantina") { printer.start() }
+                .disabled(printer.isReady)
+            VStack(alignment: .leading) {
+                Text("Intensità di stampa")
+                Slider(value: $printer.darkness, in: 4000...30000, step: 1000)
+                    .accessibilityLabel("Intensità di stampa")
+            }
+            Button("Stampa la pagina di prova") {
+                Task {
+                    await printer.printRows(StripRenderer.rows(from: StripRenderer.testPage(), enhance: false))
+                }
+            }
+            .disabled(!printer.isReady || printer.isPrinting)
+        }
+    }
+
+    private var stripSection: some View {
+        Section("3. Striscia") {
+            if camera.photos.isEmpty {
+                Text("Le ultime quattro foto ricevute compaiono qui.")
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    ForEach(Array(camera.photos.enumerated()), id: \.offset) { _, photo in
+                        Image(uiImage: photo)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(height: 130)
+                    }
+                }
+                Button("Stampa la striscia") {
+                    let strip = StripRenderer.strip(camera.photos)
+                    Task { await printer.printRows(StripRenderer.rows(from: strip, enhance: true)) }
+                }
+                .disabled(!printer.isReady || printer.isPrinting)
+            }
+        }
+    }
+
+    private var logSection: some View {
+        Section("Registro") {
+            ShareLink("Condividi il registro", item: log.text)
+                .disabled(log.lines.isEmpty)
+            Text(log.lines.suffix(25).joined(separator: "\n"))
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+        }
+    }
+}

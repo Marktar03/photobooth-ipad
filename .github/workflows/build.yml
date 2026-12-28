@@ -1,0 +1,40 @@
+name: Crea app iPad
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepara il progetto
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Compila
+        run: |
+          set -o pipefail
+          xcodebuild -project Photobooth.xcodeproj -scheme Photobooth \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build 2>&1 | tee build.log
+      - name: Mostra gli errori
+        if: failure()
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:" build.log | sort -u | head -40 >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Crea il file IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Photobooth.app Payload/
+          zip -qry Photobooth.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Photobooth-ipa
+          path: Photobooth.ipa
+          if-no-files-found: error
