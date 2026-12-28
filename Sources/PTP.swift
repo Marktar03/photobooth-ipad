@@ -16,7 +16,10 @@ enum EOS {
     static let releaseOn: UInt16 = 0x9128
     static let releaseOff: UInt16 = 0x9129
     static let getPartialObject: UInt16 = 0x9107
+    static let getLiveView: UInt16 = 0x9153
 
+    static let propLiveOutput: UInt32 = 0xD1B0
+    static let propLiveMode: UInt32 = 0xD1B1
     static let propCaptureDestination: UInt32 = 0xD11C
     static let destinationHost: UInt32 = 4
 
@@ -32,6 +35,7 @@ enum PTPCode {
     static let ok: UInt16 = 0x2001
     static let notSupported: UInt16 = 0x2005
     static let busy: UInt16 = 0x2019
+    static let liveNotReady: UInt16 = 0xA102
 }
 
 struct PTPReply {
@@ -136,6 +140,14 @@ enum PTP {
             o += size
         }
         return found
+    }
+
+    /// Il JPEG dentro un pacchetto della live view.
+    static func liveJPEG(_ data: Data) -> Data? {
+        for (type, record) in events(data) where type == 1 || type == 9 || type == 11 {
+            return Data(record.dropFirst(8))
+        }
+        return nil
     }
 
     /// Elenco di numeri a 32 bit preceduto dalla quantità.

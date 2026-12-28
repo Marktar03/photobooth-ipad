@@ -3,6 +3,7 @@ import UIKit
 /// Impaginazione della striscia e conversione in punti bianchi e neri.
 enum StripRenderer {
     static let width = CGFloat(X6h.width)
+    static let photoRatio: CGFloat = 360 / 330
 
     private static func canvas(height: CGFloat, scale: CGFloat = 1, draw: (CGContext) -> Void) -> UIImage {
         let format = UIGraphicsImageRendererFormat()

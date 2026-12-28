@@ -23,7 +23,7 @@ struct BoothView: View {
             HStack(spacing: 0) {
                 strip(height: stripHeight)
                     .frame(width: space.size.width * 0.44)
-                controls
+                controls(height: space.size.height)
                     .padding(.trailing, 36)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottom) {
@@ -47,6 +47,7 @@ struct BoothView: View {
         .fullScreenCover(isPresented: $showsPanel) {
             ContentView(camera: camera, printer: printer, log: DiagnosticLog.shared)
         }
+        .onChange(of: showsPanel) { _, open in model.isPanelOpen = open }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onAppear { model.start() }
@@ -90,9 +91,9 @@ struct BoothView: View {
     }
 
     @ViewBuilder
-    private var controls: some View {
+    private func controls(height: CGFloat) -> some View {
         switch model.step {
-        case .welcome: welcome
+        case .welcome: welcome(height: height)
         case .shooting: countdown
         case .receiving:
             waiting("Fatto!", "Sto preparando la striscia…")
@@ -116,23 +117,25 @@ struct BoothView: View {
         }
     }
 
-    private var welcome: some View {
-        VStack(spacing: 44) {
+    private func welcome(height: CGFloat) -> some View {
+        VStack(spacing: 24) {
             logo
             Text("4 foto, una ogni 3 secondi.\nGuardate l'obiettivo!")
-                .font(.system(size: 28, weight: .medium))
+                .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(Palette.paper.opacity(0.85))
                 .multilineTextAlignment(.center)
+            LiveFrameView(feed: camera.live) { model.updateLive() }
+                .frame(maxHeight: height * 0.40)
             Button { model.shoot() } label: {
                 Text("SCATTO")
-                    .font(.system(size: 44, weight: .bold, design: .serif))
+                    .font(.system(size: 34, weight: .bold, design: .serif))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                     .padding(.horizontal, 24)
                     .foregroundStyle(Palette.ink)
-                    .frame(width: 270, height: 270)
+                    .frame(width: 190, height: 190)
                     .background(Palette.accent, in: Circle())
-                    .overlay(Circle().strokeBorder(Palette.paper, lineWidth: 10))
+                    .overlay(Circle().strokeBorder(Palette.paper, lineWidth: 8))
             }
             .buttonStyle(PressStyle())
             .disabled(!camera.canShoot)

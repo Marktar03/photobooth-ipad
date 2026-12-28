@@ -15,7 +15,13 @@ final class BoothModel: ObservableObject {
         case printFailed
     }
 
-    @Published private(set) var step: Step = .welcome
+    @Published private(set) var step: Step = .welcome {
+        didSet { updateLive() }
+    }
+    /// Il pannello di controllo copre la schermata: la live view si ferma.
+    var isPanelOpen = false {
+        didSet { updateLive() }
+    }
     @Published private(set) var preview = StripRenderer.strip([], style: .preview)
     @Published private(set) var shotIndex = 0
     @Published private(set) var nextShot: Date?
@@ -43,6 +49,11 @@ final class BoothModel: ObservableObject {
         StripSaver.requestPermission()
         camera.start()
         printer.start()
+        updateLive()
+    }
+
+    func updateLive() {
+        camera.setLive(step == .welcome && !isPanelOpen)
     }
 
     /// Vale sia per "Scatto" sia per "Rifai".
@@ -129,6 +140,14 @@ final class BoothModel: ObservableObject {
                 context.cgContext.fillEllipse(in: CGRect(x: 330, y: 120, width: 240, height: 280))
                 context.cgContext.fillEllipse(in: CGRect(x: 200, y: 430, width: 500, height: 400))
             }
+        }
+        if name.hasPrefix("welcome") {
+            camera.live.frame = samples[0]
+            camera.live.state = .running
+        }
+        if name == "welcome-land" {
+            let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+            scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
         }
         switch name {
         case "shooting":

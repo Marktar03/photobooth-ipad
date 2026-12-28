@@ -24,7 +24,6 @@ final class CanonCamera: NSObject, ObservableObject {
     @Published private(set) var status = "Non collegata"
     @Published private(set) var isConnected = false
     @Published private(set) var canShoot = false
-    @Published private(set) var isBusy = false
     @Published private(set) var photos: [UIImage] = []
     @Published var autofocus = UserDefaults.standard.object(forKey: "autofocus") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autofocus, forKey: "autofocus") }
@@ -33,6 +32,16 @@ final class CanonCamera: NSObject, ObservableObject {
     private let browser = ICDeviceBrowser()
     private var camera: ICCameraDevice?
     private var transaction: UInt32 = 1
+    private var isBusy = false
+    /// Uno scatto sta aspettando il suo turno: ha la precedenza sulla live view.
+    private var shutterWaiting = false
+
+    let live = LiveFeed()
+    /// Impostata dall'interfaccia quando il riquadro è visibile.
+    var wantsLive = false
+    private var liveOn = false
+    private var liveSince = Date()
+    private var liveLastFrame = Date()
     private var started = false
     private var pollTask: Task<Void, Never>?
     private var catalogReady = false
@@ -166,16 +175,24 @@ final class CanonCamera: NSObject, ObservableObject {
         pollTask?.cancel()
         pollTask = Task { @MainActor [weak self] in
             var failures = 0
-            var turns = 0
+            var lastEvents = Date.distantPast
+            var lastKeepOn = Date()
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 700_000_000)
+                let pause: UInt64 = self?.liveOn == true ? 25_000_000 : 200_000_000
+                try? await Task.sleep(nanoseconds: pause)
                 guard let self, self.canShoot, !Task.isCancelled else { return }
-                if self.isBusy { continue }
+                if self.isBusy || self.shutterWaiting { continue }
                 self.isBusy = true
+                await self.updateLive()
                 do {
-                    _ = try await self.receivePending()
-                    turns += 1
-                    if turns % 30 == 0 { _ = try await self.send(EOS.keepDeviceOn) }
+                    if Date().timeIntervalSince(lastEvents) > 0.8, !self.shutterWaiting {
+                        lastEvents = Date()
+                        _ = try await self.receivePending()
+                    }
+                    if Date().timeIntervalSince(lastKeepOn) > 20, !self.shutterWaiting {
+                        lastKeepOn = Date()
+                        _ = try await self.send(EOS.keepDeviceOn)
+                    }
                     failures = 0
                 } catch {
                     failures += 1
@@ -191,15 +208,101 @@ final class CanonCamera: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Live view
+
+    /// Dopo tre minuti senza ospiti si mette in pausa, per non scaldare e scaricare la Canon.
+    private static let liveLimit: TimeInterval = 180
+
+    @MainActor
+    func setLive(_ wanted: Bool) {
+        if wanted {
+            liveSince = Date()
+            if !liveOn { live.state = .starting }
+        } else {
+            live.state = .off
+            live.frame = nil
+        }
+        wantsLive = wanted
+    }
+
+    @MainActor
+    private func setLiveProperty(_ property: UInt32, _ value: UInt32) async throws -> UInt16 {
+        var data = Data()
+        data.appendLE(UInt32(12))
+        data.appendLE(property)
+        data.appendLE(value)
+        return try await send(EOS.setProperty, data: data, timeout: 6).code
+    }
+
+    /// Un passo della live view: la accende, la spegne o prende un fotogramma.
+    /// I suoi errori non bloccano mai lo scatto.
+    @MainActor
+    private func updateLive() async {
+        guard wantsLive else {
+            await stopLive()
+            return
+        }
+        guard live.state != .paused, live.state != .unavailable else { return }
+        if Date().timeIntervalSince(liveSince) > Self.liveLimit {
+            await stopLive()
+            if wantsLive { live.frame = nil; live.state = .paused }
+            return
+        }
+        do {
+            if !liveOn {
+                let mode = try await setLiveProperty(EOS.propLiveMode, 1)
+                let output = try await setLiveProperty(EOS.propLiveOutput, 2)
+                logLine("Live view: modo \(String(mode, radix: 16)), uscita \(String(output, radix: 16))")
+                liveOn = true
+                liveLastFrame = Date()
+            }
+            let reply = try await send(EOS.getLiveView, [0x0020_0000, 0, 0], timeout: 6)
+            if reply.code == PTPCode.ok, let jpeg = PTP.liveJPEG(reply.data), let image = UIImage(data: jpeg) {
+                liveLastFrame = Date()
+                if wantsLive {
+                    if live.state != .running {
+                        live.state = .running
+                        logLine("Live view attiva: \(Int(image.size.width))×\(Int(image.size.height))")
+                    }
+                    live.frame = image
+                }
+            } else if Date().timeIntervalSince(liveLastFrame) > 8 {
+                throw AppError("nessuna immagine, codice \(String(reply.code, radix: 16)), \(reply.data.count) byte, \(reply.data.hexPreview)")
+            }
+        } catch {
+            logLine("Live view non disponibile: \(error.localizedDescription)")
+            await stopLive()
+            if wantsLive { live.frame = nil; live.state = .unavailable }
+        }
+    }
+
+    @MainActor
+    private func stopLive() async {
+        guard liveOn else { return }
+        liveOn = false
+        let code = try? await setLiveProperty(EOS.propLiveOutput, 0)
+        logLine("Live view spenta: \(String(code ?? 0, radix: 16))")
+    }
+
+    /// Prende il controllo della Canon per scattare e abbassa lo specchio.
+    @MainActor
+    private func beginShooting() async throws {
+        shutterWaiting = true
+        defer { shutterWaiting = false }
+        while isBusy { try await Task.sleep(nanoseconds: 20_000_000) }
+        guard canShoot else { throw AppError("La Canon non è pronta") }
+        isBusy = true
+        if liveOn {
+            await stopLive()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+    }
+
     // MARK: Scatto
 
     @MainActor
     func shoot() async {
-        while isBusy {
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        guard canShoot else { return }
-        isBusy = true
+        do { try await beginShooting() } catch { return }
         defer { isBusy = false }
         status = "Scatto…"
         do {
@@ -266,9 +369,7 @@ final class CanonCamera: NSObject, ObservableObject {
     func shootBurst(count: Int, interval: Double, firstDelay: Double,
                     onNext: (Int, Date) -> Void, onShot: (Int) -> Void,
                     onPhotos: ([UIImage]) -> Void) async throws -> [UIImage] {
-        while isBusy { try await Task.sleep(nanoseconds: 50_000_000) }
-        guard canShoot else { throw AppError("La Canon non è pronta") }
-        isBusy = true
+        try await beginShooting()
         defer { isBusy = false }
         do {
             _ = try await receivePending()
@@ -399,7 +500,7 @@ final class CanonCamera: NSObject, ObservableObject {
         let events = PTP.events(reply.data)
         readProperties(events)
         let types = Set(events.map { $0.type }).subtracting([0xC189, 0xC18A])
-        if !types.isEmpty {
+        if !types.isEmpty, !liveOn {
             logLine("Eventi Canon: \(types.sorted().map { String($0, radix: 16) }.joined(separator: " "))")
         }
         if try await receive(PTP.objects(in: events), route: "evento Canon") { return true }
@@ -516,6 +617,10 @@ final class CanonCamera: NSObject, ObservableObject {
         isConnected = false
         canShoot = false
         catalogReady = false
+        isBusy = false
+        liveOn = false
+        live.frame = nil
+        live.state = wantsLive ? .starting : .off
         systemFiles.removeAll()
         status = "Scollegata. Ricollega il cavo o riaccendi la Canon"
     }
