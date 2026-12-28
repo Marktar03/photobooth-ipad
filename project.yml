@@ -6,8 +6,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "2"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     TARGETED_DEVICE_FAMILY: "2"
 targets:
   Photobooth:
@@ -20,13 +21,13 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Photobooth
+        CFBundleDisplayName: "M&MarkTheMoment"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         NSCameraUsageDescription: Serve per ricevere le foto dalla Canon collegata via cavo.
         NSBluetoothAlwaysUsageDescription: Serve per stampare sulla stampantina termica.
-        NSPhotoLibraryUsageDescription: Serve per salvare le strisce a colori nell'album Photobooth.
+        NSPhotoLibraryUsageDescription: Serve per salvare le strisce a colori nell'album M&MarkTheMoment.
         NSPhotoLibraryAddUsageDescription: Serve per salvare le strisce a colori.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

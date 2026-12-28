@@ -1,9 +1,9 @@
 import Photos
 import UIKit
 
-/// Salva la striscia a colori nell'album "Photobooth" dell'app Foto.
+/// Salva la striscia a colori nell'album "M&MarkTheMoment" dell'app Foto.
 enum StripSaver {
-    private static let albumName = "Photobooth"
+    private static let albumName = "M&MarkTheMoment"
 
     static func requestPermission() {
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
@@ -48,7 +48,7 @@ enum StripSaver {
                                                        options: options).firstObject
     }
 
-    /// Riserva: la cartella Photobooth dell'app File.
+    /// Riserva: la cartella M&MarkTheMoment dell'app File.
     private static func saveToFiles(_ data: Data) -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

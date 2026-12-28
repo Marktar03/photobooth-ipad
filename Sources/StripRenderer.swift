@@ -17,13 +17,38 @@ enum StripRenderer {
         }
     }
 
-    static let height: CGFloat = 12 * 2 + 330 * 4 + 14 * 3
+    enum Style {
+        case preview, print, color
+        var scale: CGFloat {
+            switch self {
+            case .preview: return 2
+            case .print: return 1
+            case .color: return 4
+            }
+        }
+    }
+
+    /// Il logo per la stampa è già disegnato punto per punto, in solo nero.
+    private static let logoSize = UIImage(named: "LogoPrint")?.size ?? .zero
+    static let height: CGFloat = 12 + 330 * 4 + 14 * 3 + 20 + logoSize.height + 16
+
+    private static func drawLogo(_ style: Style) {
+        let logo: UIImage?
+        switch style {
+        case .preview: logo = UIImage(named: "LogoColor")?.withTintColor(.black)
+        case .print: logo = UIImage(named: "LogoPrint")
+        case .color: logo = UIImage(named: "LogoColor")
+        }
+        logo?.draw(in: CGRect(x: (width - logoSize.width) / 2, y: height - 16 - logoSize.height,
+                              width: logoSize.width, height: logoSize.height))
+    }
 
     /// Quattro foto quasi quadrate in verticale: lo stesso disegno serve per
     /// l'anteprima, la stampa e la copia a colori. I posti vuoti restano grigi.
-    static func strip(_ photos: [UIImage], scale: CGFloat = 1) -> UIImage {
+    static func strip(_ photos: [UIImage], style: Style) -> UIImage {
         let margin: CGFloat = 12, gap: CGFloat = 14, photoHeight: CGFloat = 330
-        return canvas(height: height, scale: scale) { context in
+        return canvas(height: height, scale: style.scale) { context in
+            drawLogo(style)
             for i in 0..<4 {
                 let frame = CGRect(x: margin, y: margin + CGFloat(i) * (photoHeight + gap),
                                    width: width - margin * 2, height: photoHeight)

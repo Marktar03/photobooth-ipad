@@ -278,7 +278,7 @@ final class CanonCamera: NSObject, ObservableObject {
             var due = Date().addingTimeInterval(firstDelay)
             for index in 0..<count {
                 onNext(index, due)
-                let lead = autofocus ? 0.7 : 0.15
+                let lead = autofocus ? 1.3 : 0.15
                 let wait = due.timeIntervalSinceNow - lead
                 if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
                 try await pressShutter(at: due)

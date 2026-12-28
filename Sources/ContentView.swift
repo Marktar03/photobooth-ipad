@@ -69,7 +69,7 @@ struct ContentView: View {
                 }
                 Button("Stampa la striscia") {
                     let photos = (0..<4).map { camera.photos[$0 % camera.photos.count] }
-                    let strip = StripRenderer.strip(photos)
+                    let strip = StripRenderer.strip(photos, style: .print)
                     Task { await printer.printRows(StripRenderer.rows(from: strip, enhance: true)) }
                 }
                 .disabled(!printer.isReady || printer.isPrinting)

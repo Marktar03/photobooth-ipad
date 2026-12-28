@@ -16,7 +16,7 @@ final class BoothModel: ObservableObject {
     }
 
     @Published private(set) var step: Step = .welcome
-    @Published private(set) var preview = StripRenderer.strip([], scale: 2)
+    @Published private(set) var preview = StripRenderer.strip([], style: .preview)
     @Published private(set) var shotIndex = 0
     @Published private(set) var nextShot: Date?
     @Published private(set) var flash = false
@@ -57,7 +57,7 @@ final class BoothModel: ObservableObject {
         Task {
             do {
                 let result = try await camera.shootBurst(
-                    count: 4, interval: 2, firstDelay: 3,
+                    count: 4, interval: 3, firstDelay: 3,
                     onNext: { index, date in
                         self.shotIndex = index
                         self.nextShot = date
@@ -84,10 +84,10 @@ final class BoothModel: ObservableObject {
         step = .printing
         Task {
             if !isSaved {
-                isSaved = await StripSaver.save(StripRenderer.strip(photos, scale: 4))
+                isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color))
                 wasSaved = isSaved
             }
-            let rows = StripRenderer.rows(from: StripRenderer.strip(photos), enhance: true)
+            let rows = StripRenderer.rows(from: StripRenderer.strip(photos, style: .print), enhance: true)
             if await printer.printRows(rows) {
                 step = .done
                 let current = visit
@@ -107,7 +107,7 @@ final class BoothModel: ObservableObject {
 
     private func show(_ new: [UIImage]) {
         photos = new
-        preview = StripRenderer.strip(new, scale: 2)
+        preview = StripRenderer.strip(new, style: .preview)
     }
 
     private func blink() {

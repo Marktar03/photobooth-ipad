@@ -1,11 +1,12 @@
 import SwiftUI
 
+/// Colori presi dal logo.
 private enum Palette {
-    static let curtain = Color(red: 0.30, green: 0.04, blue: 0.09)
-    static let curtainFold = Color(red: 0.38, green: 0.06, blue: 0.12)
-    static let paper = Color(red: 0.98, green: 0.96, blue: 0.92)
-    static let bulb = Color(red: 1.0, green: 0.78, blue: 0.30)
-    static let ink = Color(red: 0.16, green: 0.02, blue: 0.05)
+    static let night = Color(red: 0.02, green: 0.05, blue: 0.13)
+    static let glow = Color(red: 0.06, green: 0.13, blue: 0.31)
+    static let paper = Color.white
+    static let accent = Color(red: 0.56, green: 0.68, blue: 0.95)
+    static let ink = Color(red: 0.04, green: 0.09, blue: 0.24)
 }
 
 /// Schermata per gli ospiti: striscia a sinistra, comandi a destra.
@@ -23,12 +24,17 @@ struct BoothView: View {
                 strip(height: stripHeight)
                     .frame(width: space.size.width * 0.44)
                 controls
+                    .safeAreaInset(edge: .bottom) {
+                        if model.step != .welcome {
+                            logo.frame(maxWidth: 300).padding(.bottom, 36)
+                        }
+                    }
                     .padding(.trailing, 36)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(width: space.size.width, height: space.size.height)
         }
-        .background(curtain)
+        .background(backdrop)
         .overlay {
             Color.white
                 .opacity(model.flash ? 0.85 : 0)
@@ -44,17 +50,21 @@ struct BoothView: View {
         .onAppear { model.start() }
     }
 
-    private var curtain: some View {
+    private var backdrop: some View {
         GeometryReader { space in
-            HStack(spacing: 0) {
-                ForEach(0..<12, id: \.self) { _ in
-                    LinearGradient(colors: [Palette.curtain, Palette.curtainFold, Palette.curtain],
-                                   startPoint: .leading, endPoint: .trailing)
-                        .frame(width: space.size.width / 12 + 0.5)
-                }
-            }
+            RadialGradient(colors: [Palette.glow, Palette.night],
+                           center: UnitPoint(x: 0.7, y: 0.6), startRadius: 0,
+                           endRadius: max(space.size.width, space.size.height) * 0.75)
         }
         .ignoresSafeArea()
+    }
+
+    private var logo: some View {
+        Image("LogoScreen")
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: 560)
+            .accessibilityLabel("M&MarkTheMoment")
     }
 
     /// Area invisibile: tenendola premuta due secondi si apre il pannello del gestore.
@@ -106,18 +116,21 @@ struct BoothView: View {
 
     private var welcome: some View {
         VStack(spacing: 44) {
-            heading("4 foto,\nuna striscia", "Una foto ogni 2 secondi.\nGuardate l'obiettivo!")
+            logo
+            Text("4 foto, una ogni 3 secondi.\nGuardate l'obiettivo!")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(Palette.paper.opacity(0.85))
+                .multilineTextAlignment(.center)
             Button { model.shoot() } label: {
                 Text("SCATTO")
-                    .font(.system(size: 42, weight: .black))
-                    .fontWidth(.expanded)
+                    .font(.system(size: 44, weight: .bold, design: .serif))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                     .padding(.horizontal, 24)
                     .foregroundStyle(Palette.ink)
                     .frame(width: 270, height: 270)
-                    .background(Palette.bulb, in: Circle())
-                    .overlay(Circle().stroke(Palette.paper, lineWidth: 10))
+                    .background(Palette.accent, in: Circle())
+                    .overlay(Circle().strokeBorder(Palette.paper, lineWidth: 10))
             }
             .buttonStyle(PressStyle())
             .disabled(!camera.canShoot)
@@ -141,12 +154,11 @@ struct BoothView: View {
                 .foregroundStyle(Palette.paper)
             TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
                 Text(countText(at: timeline.date))
-                    .font(.system(size: 280, weight: .black))
-                    .fontWidth(.expanded)
+                    .font(.system(size: 280, weight: .bold, design: .serif))
                     .monospacedDigit()
                     .minimumScaleFactor(0.3)
                     .lineLimit(1)
-                    .foregroundStyle(Palette.bulb)
+                    .foregroundStyle(Palette.accent)
             }
             .frame(height: 300)
             Text("Guardate l'obiettivo!")
@@ -180,7 +192,7 @@ struct BoothView: View {
             heading(title, text)
             ProgressView()
                 .controlSize(.extraLarge)
-                .tint(Palette.bulb)
+                .tint(Palette.accent)
         }
     }
 
@@ -196,8 +208,7 @@ struct BoothView: View {
     private func heading(_ title: String, _ text: String) -> some View {
         VStack(spacing: 18) {
             Text(title)
-                .font(.system(size: 54, weight: .black))
-                .fontWidth(.expanded)
+                .font(.system(size: 58, weight: .bold, design: .serif))
                 .minimumScaleFactor(0.5)
                 .foregroundStyle(Palette.paper)
             Text(text)
@@ -240,7 +251,7 @@ private struct BigButton: View {
                 .foregroundStyle(filled ? Palette.ink : Palette.paper)
                 .background {
                     if filled {
-                        Capsule().fill(Palette.bulb)
+                        Capsule().fill(Palette.accent)
                     } else {
                         Capsule().strokeBorder(Palette.paper, lineWidth: 4)
                     }

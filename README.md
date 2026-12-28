@@ -1,4 +1,4 @@
-# Photobooth per iPad – app di prova
+# M&MarkTheMoment – photobooth per iPad
 
 Prova tre cose: scatto e ricezione dalla Canon EOS 1100D via USB, stampa Bluetooth sulla X6h, striscia di quattro foto.
 
