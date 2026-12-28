@@ -47,7 +47,9 @@ final class ThermalPrinter: NSObject, ObservableObject {
     @Published private(set) var status = "Non collegata"
     @Published private(set) var isReady = false
     @Published private(set) var isPrinting = false
-    @Published var darkness: Double = 12000
+    @Published var darkness = UserDefaults.standard.object(forKey: "darkness") as? Double ?? 12000 {
+        didSet { UserDefaults.standard.set(darkness, forKey: "darkness") }
+    }
 
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -70,9 +72,11 @@ final class ThermalPrinter: NSObject, ObservableObject {
         central?.scanForPeripherals(withServices: nil)
     }
 
+    /// Restituisce true quando tutti i dati sono stati consegnati alla stampantina.
     @MainActor
-    func printRows(_ rows: [[UInt8]]) async {
-        guard isReady, !isPrinting, let peripheral, let writer else { return }
+    @discardableResult
+    func printRows(_ rows: [[UInt8]]) async -> Bool {
+        guard isReady, !isPrinting, !rows.isEmpty, let peripheral, let writer else { return false }
         isPrinting = true
         defer { isPrinting = false }
         paused = false
@@ -89,7 +93,7 @@ final class ThermalPrinter: NSObject, ObservableObject {
         while offset < bytes.count {
             guard isReady else {
                 status = "Stampantina scollegata durante la stampa"
-                return
+                return false
             }
             if paused || (type == .withoutResponse && !peripheral.canSendWriteWithoutResponse) {
                 try? await Task.sleep(nanoseconds: 20_000_000)
@@ -97,7 +101,7 @@ final class ThermalPrinter: NSObject, ObservableObject {
                 if waited > 30 {
                     status = "La stampantina non risponde: controlla carta e batteria"
                     logLine("Stampa ferma al byte \(offset)")
-                    return
+                    return false
                 }
                 continue
             }
@@ -109,6 +113,7 @@ final class ThermalPrinter: NSObject, ObservableObject {
         }
         status = "Dati inviati alla stampantina"
         logLine("Dati di stampa inviati")
+        return true
     }
 }
 
@@ -150,7 +155,10 @@ extension ThermalPrinter: CBCentralManagerDelegate {
                         error: (any Error)?) {
         logLine("Collegamento stampantina fallito: \(String(describing: error))")
         self.peripheral = nil
-        status = "Collegamento fallito: chiudi Tiny Print e riprova"
+        status = "Collegamento fallito: chiudi Tiny Print"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            if self.peripheral == nil, central.state == .poweredOn { self.scan() }
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,

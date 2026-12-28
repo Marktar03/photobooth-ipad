@@ -26,7 +26,9 @@ final class CanonCamera: NSObject, ObservableObject {
     @Published private(set) var canShoot = false
     @Published private(set) var isBusy = false
     @Published private(set) var photos: [UIImage] = []
-    @Published var autofocus = true
+    @Published var autofocus = UserDefaults.standard.object(forKey: "autofocus") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autofocus, forKey: "autofocus") }
+    }
 
     private let browser = ICDeviceBrowser()
     private var camera: ICCameraDevice?
@@ -36,7 +38,11 @@ final class CanonCamera: NSObject, ObservableObject {
     private var catalogReady = false
     private var usesCard = false
     private var cardValue = EOS.destinationCard
-    private var lastReceived: (name: String, wasRAW: Bool, date: Date)?
+    private var lastRAW: (name: String, date: Date)?
+    /// Nomi dei file già presi dalla scheda, per non riceverli due volte.
+    private var seen: [String: Date] = [:]
+    /// Foto arrivate durante la sequenza in corso.
+    private var incoming: [(name: String, image: UIImage)] = []
     /// File annunciati da iPadOS invece che dalla Canon, in attesa di essere letti.
     private var systemFiles: [(file: ICCameraFile, date: Date)] = []
 
@@ -112,7 +118,9 @@ final class CanonCamera: NSObject, ObservableObject {
             }
             let storages = PTP.array32((try? await send(PTPCode.getStorageIDs))?.data ?? Data())
             logLine("Memorie: \(storages.map { String($0, radix: 16) })")
-            try await setDestination(card: storages.contains { $0 & 0xFFFF != 0 })
+            let hasCard = storages.contains { $0 & 0xFFFF != 0 }
+            let preferCard = UserDefaults.standard.object(forKey: "usesCard") as? Bool ?? true
+            try await setDestination(card: hasCard && preferCard)
 
             canShoot = true
             status = "Pronta"
@@ -197,12 +205,13 @@ final class CanonCamera: NSObject, ObservableObject {
         do {
             _ = try await receivePending()
             let before = usesCard ? await cardHandles() : nil
-            try await pressShutter()
+            try await pressShutter(at: Date().addingTimeInterval(autofocus ? 0.6 : 0.1))
             status = "Ricevo la foto…"
             let start = Date()
             var nextSearch = 6.0
             while Date().timeIntervalSince(start) < 30 {
                 if try await receivePending() {
+                    rememberDestination()
                     status = "Pronta"
                     return
                 }
@@ -210,17 +219,14 @@ final class CanonCamera: NSObject, ObservableObject {
                 if let before, Date().timeIntervalSince(start) > nextSearch {
                     nextSearch += 5
                     if try await receiveNewFiles(before: before) {
+                        rememberDestination()
                         status = "Pronta"
                         return
                     }
                 }
                 try await Task.sleep(nanoseconds: 150_000_000)
             }
-            let storages = PTP.array32((try? await send(PTPCode.getStorageIDs))?.data ?? Data())
-            let hasCard = storages.contains { $0 & 0xFFFF != 0 }
-            logLine("Nessuna foto in 30 secondi, scheda presente: \(hasCard)")
-            if usesCard || hasCard {
-                try await setDestination(card: !usesCard)
+            if try await switchDestination() {
                 throw AppError("foto non arrivata. Ho cambiato modalità di ricezione: scatta di nuovo")
             }
             throw AppError("foto non arrivata")
@@ -254,31 +260,135 @@ final class CanonCamera: NSObject, ObservableObject {
         return try await receive(objects, route: "ricerca sulla scheda")
     }
 
+    /// Scatta una sequenza a intervalli regolari e poi riceve tutte le foto.
+    /// Gli scatti hanno la precedenza sul trasferimento, così il ritmo resta costante.
     @MainActor
-    private func pressShutter() async throws {
-        let focusFlag: UInt32 = autofocus ? 0 : 1
-        let half = try await send(EOS.releaseOn, [1, focusFlag])
+    func shootBurst(count: Int, interval: Double, firstDelay: Double,
+                    onNext: (Int, Date) -> Void, onShot: (Int) -> Void,
+                    onPhotos: ([UIImage]) -> Void) async throws -> [UIImage] {
+        while isBusy { try await Task.sleep(nanoseconds: 50_000_000) }
+        guard canShoot else { throw AppError("La Canon non è pronta") }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            _ = try await receivePending()
+            incoming.removeAll()
+            let before = usesCard ? await cardHandles() : nil
+
+            var due = Date().addingTimeInterval(firstDelay)
+            for index in 0..<count {
+                onNext(index, due)
+                let lead = autofocus ? 0.7 : 0.15
+                let wait = due.timeIntervalSinceNow - lead
+                if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+                try await pressShutter(at: due)
+                logLine("Scatto \(index + 1), ritardo \(String(format: "%.2f", -due.timeIntervalSinceNow)) s")
+                onShot(index)
+                due = max(due.addingTimeInterval(interval), Date().addingTimeInterval(interval - 0.3))
+            }
+
+            var progress = Date()
+            var nextSearch = 6.0
+            while incoming.count < count, Date().timeIntervalSince(progress) < 20 {
+                let had = incoming.count
+                _ = try await receivePending()
+                if incoming.count == had, let before,
+                   Date().timeIntervalSince(progress) > nextSearch {
+                    nextSearch += 5
+                    _ = try await receiveNewFiles(before: before)
+                }
+                if incoming.count > had {
+                    progress = Date()
+                    nextSearch = 6
+                    onPhotos(orderedIncoming(count))
+                } else {
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                }
+            }
+            if incoming.isEmpty { _ = try await switchDestination() }
+            guard incoming.count >= count else {
+                throw AppError("Sono arrivate \(incoming.count) foto su \(count)")
+            }
+            rememberDestination()
+            status = "Pronta"
+            return orderedIncoming(count)
+        } catch {
+            status = "Errore: \(error.localizedDescription)"
+            logLine("Sequenza fallita: \(error)")
+            throw error
+        }
+    }
+
+    private func orderedIncoming(_ count: Int) -> [UIImage] {
+        let distinct = Set(incoming.map { $0.name }).count == incoming.count
+        let ordered = distinct ? incoming.sorted { $0.name < $1.name } : incoming
+        return ordered.prefix(count).map { $0.image }
+    }
+
+    private func rememberDestination() {
+        UserDefaults.standard.set(usesCard, forKey: "usesCard")
+    }
+
+    /// Passa da scheda a iPad o viceversa quando le foto non arrivano.
+    @MainActor
+    private func switchDestination() async throws -> Bool {
+        let storages = PTP.array32((try? await send(PTPCode.getStorageIDs))?.data ?? Data())
+        let hasCard = storages.contains { $0 & 0xFFFF != 0 }
+        logLine("Nessuna foto arrivata, scheda presente: \(hasCard)")
+        guard usesCard || hasCard else { return false }
+        try await setDestination(card: !usesCard)
+        return true
+    }
+
+    /// Mette a fuoco e scatta all'istante indicato.
+    @MainActor
+    private func pressShutter(at due: Date) async throws {
+        do {
+            try await press(at: due, focus: autofocus)
+        } catch where autofocus {
+            logLine("Riprovo senza autofocus: \(error.localizedDescription)")
+            try await press(at: due, focus: false)
+        }
+    }
+
+    @MainActor
+    private func press(at due: Date, focus: Bool) async throws {
+        let flag: UInt32 = focus ? 0 : 1
+        let half = try await sendWhenFree(EOS.releaseOn, [1, flag])
         if half.code == PTPCode.notSupported {
-            let old = try await require(EOS.remoteRelease)
-            if let result = old.params.first, result != 0 {
-                throw AppError("La Canon non ha scattato (codice \(result)): controlla la messa a fuoco")
+            let old = try await sendWhenFree(EOS.remoteRelease)
+            guard old.code == PTPCode.ok, (old.params.first ?? 0) == 0 else {
+                throw AppError("La Canon non ha scattato: controlla la messa a fuoco")
             }
             return
         }
         guard half.code == PTPCode.ok else {
-            throw AppError("Mezza pressione rifiutata: \(String(half.code, radix: 16))")
+            _ = try? await send(EOS.releaseOff, [1])
+            throw AppError("La Canon non ha scattato (\(String(half.code, radix: 16)))")
         }
+        let wait = due.timeIntervalSinceNow
+        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
         do {
-            try await Task.sleep(nanoseconds: autofocus ? 500_000_000 : 100_000_000)
-            let full = try await send(EOS.releaseOn, [2, focusFlag])
+            let full = try await sendWhenFree(EOS.releaseOn, [2, flag])
             _ = try await send(EOS.releaseOff, [2])
             _ = try await send(EOS.releaseOff, [1])
             guard full.code == PTPCode.ok else {
-                throw AppError("La Canon non ha scattato (\(String(full.code, radix: 16))): controlla la messa a fuoco")
+                throw AppError("La Canon non ha scattato (\(String(full.code, radix: 16)))")
             }
         } catch {
             _ = try? await send(EOS.releaseOff, [1])
             throw error
+        }
+    }
+
+    /// Ripete il comando finché la Canon è occupata, per esempio mentre salva la foto precedente.
+    @MainActor
+    private func sendWhenFree(_ code: UInt16, _ params: [UInt32] = []) async throws -> PTPReply {
+        let limit = Date().addingTimeInterval(6)
+        while true {
+            let reply = try await send(code, params)
+            if reply.code != PTPCode.busy || Date() > limit { return reply }
+            try await Task.sleep(nanoseconds: 150_000_000)
         }
     }
 
@@ -303,10 +413,11 @@ final class CanonCamera: NSObject, ObservableObject {
         for object in objects {
             logLine("Foto da \(route): \(object.name), \(object.size) byte, memoria interna: \(object.inCameraMemory)")
             if object.isJPEG || (object.isRAW && !hasJPEG) {
-                if isDuplicate(object.name) {
+                if isDuplicate(object) {
                     logLine("Già ricevuta: \(object.name)")
                 } else {
-                    received = accept(try await download(object), name: object.name) || received
+                    received = accept(try await download(object), name: object.name,
+                                      onCard: !object.inCameraMemory) || received
                 }
             }
             if object.inCameraMemory {
@@ -326,7 +437,7 @@ final class CanonCamera: NSObject, ObservableObject {
         for (file, _) in due {
             let name = file.name ?? ""
             let isRAW = name.lowercased().hasSuffix(".cr2")
-            guard !(isRAW && hasJPEG), !isSameShot(name) else { continue }
+            guard !(isRAW && hasJPEG), !wasSeen(name) else { continue }
             logLine("Foto da iPadOS: \(name), \(file.fileSize) byte")
             let data: Data? = await withCheckedContinuation { continuation in
                 file.requestReadData(atOffset: 0, length: file.fileSize) { data, error in
@@ -334,7 +445,7 @@ final class CanonCamera: NSObject, ObservableObject {
                     continuation.resume(returning: data)
                 }
             }
-            if let data { received = accept(data, name: name) || received }
+            if let data { received = accept(data, name: name, onCard: true) || received }
         }
         return received
     }
@@ -343,16 +454,16 @@ final class CanonCamera: NSObject, ObservableObject {
         (name.lowercased() as NSString).deletingPathExtension
     }
 
-    /// Stesso scatto già ricevuto per un'altra strada.
-    private func isSameShot(_ name: String) -> Bool {
-        guard let last = lastReceived else { return false }
-        return last.name == base(name) && Date().timeIntervalSince(last.date) < 60
+    private func wasSeen(_ name: String) -> Bool {
+        guard let date = seen[base(name)] else { return false }
+        return Date().timeIntervalSince(date) < 180
     }
 
-    /// Il JPEG di uno scatto di cui è già arrivato il RAW.
-    private func isDuplicate(_ name: String) -> Bool {
-        guard let last = lastReceived, last.wasRAW else { return false }
-        return last.name == base(name) && Date().timeIntervalSince(last.date) < 15
+    /// File già preso per un'altra strada, o JPEG di uno scatto di cui è già arrivato il RAW.
+    private func isDuplicate(_ object: EOSObject) -> Bool {
+        if !object.inCameraMemory, wasSeen(object.name) { return true }
+        guard object.isJPEG, let last = lastRAW else { return false }
+        return last.name == base(object.name) && Date().timeIntervalSince(last.date) < 15
     }
 
     @MainActor
@@ -377,7 +488,7 @@ final class CanonCamera: NSObject, ObservableObject {
     }
 
     /// Decodifica JPEG e RAW, già raddrizzati e ridotti a una misura comoda.
-    private func accept(_ data: Data, name: String) -> Bool {
+    private func accept(_ data: Data, name: String, onCard: Bool) -> Bool {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -388,8 +499,12 @@ final class CanonCamera: NSObject, ObservableObject {
             logLine("Immagine non leggibile: \(name), \(data.count) byte, \(data.hexPreview)")
             return false
         }
-        lastReceived = (base(name), name.lowercased().hasSuffix(".cr2"), Date())
-        photos.append(UIImage(cgImage: image))
+        if onCard { seen[base(name)] = Date() }
+        if name.lowercased().hasSuffix(".cr2") { lastRAW = (base(name), Date()) }
+        let photo = UIImage(cgImage: image)
+        incoming.append((base(name), photo))
+        if incoming.count > 8 { incoming.removeFirst() }
+        photos.append(photo)
         if photos.count > 4 { photos.removeFirst(photos.count - 4) }
         logLine("Foto ricevuta: \(name), \(image.width)×\(image.height)")
         return true

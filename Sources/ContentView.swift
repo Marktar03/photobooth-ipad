@@ -4,6 +4,7 @@ struct ContentView: View {
     @ObservedObject var camera: CanonCamera
     @ObservedObject var printer: ThermalPrinter
     @ObservedObject var log: DiagnosticLog
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -13,7 +14,12 @@ struct ContentView: View {
                 stripSection
                 logSection
             }
-            .navigationTitle("Photobooth – prova 0.2")
+            .navigationTitle("Pannello di controllo")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Chiudi") { dismiss() }
+                }
+            }
         }
     }
 
@@ -62,7 +68,8 @@ struct ContentView: View {
                     }
                 }
                 Button("Stampa la striscia") {
-                    let strip = StripRenderer.strip(camera.photos)
+                    let photos = (0..<4).map { camera.photos[$0 % camera.photos.count] }
+                    let strip = StripRenderer.strip(photos)
                     Task { await printer.printRows(StripRenderer.rows(from: strip, enhance: true)) }
                 }
                 .disabled(!printer.isReady || printer.isPrinting)

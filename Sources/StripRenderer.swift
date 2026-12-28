@@ -4,10 +4,11 @@ import UIKit
 enum StripRenderer {
     static let width = CGFloat(X6h.width)
 
-    private static func canvas(height: CGFloat, draw: (CGContext) -> Void) -> UIImage {
+    private static func canvas(height: CGFloat, scale: CGFloat = 1, draw: (CGContext) -> Void) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        format.scale = scale
         format.opaque = true
+        format.preferredRange = .standard
         let size = CGSize(width: width, height: height)
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.white.setFill()
@@ -16,18 +17,32 @@ enum StripRenderer {
         }
     }
 
-    /// Quattro foto quasi quadrate in verticale. Se sono meno di quattro, le ripete.
-    static func strip(_ photos: [UIImage]) -> UIImage {
+    static let height: CGFloat = 12 * 2 + 330 * 4 + 14 * 3
+
+    /// Quattro foto quasi quadrate in verticale: lo stesso disegno serve per
+    /// l'anteprima, la stampa e la copia a colori. I posti vuoti restano grigi.
+    static func strip(_ photos: [UIImage], scale: CGFloat = 1) -> UIImage {
         let margin: CGFloat = 12, gap: CGFloat = 14, photoHeight: CGFloat = 330
-        let height = margin * 2 + photoHeight * 4 + gap * 3
-        return canvas(height: height) { context in
-            guard !photos.isEmpty else { return }
+        return canvas(height: height, scale: scale) { context in
             for i in 0..<4 {
                 let frame = CGRect(x: margin, y: margin + CGFloat(i) * (photoHeight + gap),
                                    width: width - margin * 2, height: photoHeight)
-                let photo = photos[i % photos.count]
-                let scale = max(frame.width / photo.size.width, frame.height / photo.size.height)
-                let size = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
+                guard i < photos.count else {
+                    UIColor(white: 0.86, alpha: 1).setFill()
+                    context.fill(frame)
+                    let number = "\(i + 1)" as NSString
+                    let attributes: [NSAttributedString.Key: Any] = [
+                        .font: UIFont.systemFont(ofSize: 120, weight: .black),
+                        .foregroundColor: UIColor(white: 0.72, alpha: 1)
+                    ]
+                    let size = number.size(withAttributes: attributes)
+                    number.draw(at: CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2),
+                                withAttributes: attributes)
+                    continue
+                }
+                let photo = photos[i]
+                let ratio = max(frame.width / photo.size.width, frame.height / photo.size.height)
+                let size = CGSize(width: photo.size.width * ratio, height: photo.size.height * ratio)
                 context.saveGState()
                 context.clip(to: frame)
                 photo.draw(in: CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,

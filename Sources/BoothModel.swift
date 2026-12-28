@@ -1,0 +1,146 @@
+import SwiftUI
+import UIKit
+
+/// Percorso dell'ospite: scatto, controllo, stampa.
+@MainActor
+final class BoothModel: ObservableObject {
+    enum Step: Equatable {
+        case welcome
+        case shooting
+        case receiving
+        case review
+        case printing
+        case done
+        case shootingFailed(String)
+        case printFailed
+    }
+
+    @Published private(set) var step: Step = .welcome
+    @Published private(set) var preview = StripRenderer.strip([], scale: 2)
+    @Published private(set) var shotIndex = 0
+    @Published private(set) var nextShot: Date?
+    @Published private(set) var flash = false
+    @Published private(set) var wasSaved = true
+
+    private let camera: CanonCamera
+    private let printer: ThermalPrinter
+    private var photos: [UIImage] = []
+    private var isSaved = false
+    private var visit = 0
+
+    init(camera: CanonCamera, printer: ThermalPrinter) {
+        self.camera = camera
+        self.printer = printer
+    }
+
+    func start() {
+        #if DEBUG
+        if let demo = ProcessInfo.processInfo.environment["BOOTH_DEMO"] {
+            showDemo(demo)
+            return
+        }
+        #endif
+        StripSaver.requestPermission()
+        camera.start()
+        printer.start()
+    }
+
+    /// Vale sia per "Scatto" sia per "Rifai".
+    func shoot() {
+        guard step != .shooting, step != .receiving, step != .printing else { return }
+        visit += 1
+        show([])
+        isSaved = false
+        nextShot = nil
+        shotIndex = 0
+        step = .shooting
+        Task {
+            do {
+                let result = try await camera.shootBurst(
+                    count: 4, interval: 2, firstDelay: 3,
+                    onNext: { index, date in
+                        self.shotIndex = index
+                        self.nextShot = date
+                    },
+                    onShot: { index in
+                        self.blink()
+                        if index == 3 {
+                            self.nextShot = nil
+                            self.step = .receiving
+                        }
+                    },
+                    onPhotos: { self.show($0) })
+                show(result)
+                step = .review
+            } catch {
+                nextShot = nil
+                step = .shootingFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    func confirm() {
+        guard step == .review || step == .printFailed else { return }
+        step = .printing
+        Task {
+            if !isSaved {
+                isSaved = await StripSaver.save(StripRenderer.strip(photos, scale: 4))
+                wasSaved = isSaved
+            }
+            let rows = StripRenderer.rows(from: StripRenderer.strip(photos), enhance: true)
+            if await printer.printRows(rows) {
+                step = .done
+                let current = visit
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                if step == .done, visit == current { goHome() }
+            } else {
+                step = .printFailed
+            }
+        }
+    }
+
+    func goHome() {
+        visit += 1
+        show([])
+        step = .welcome
+    }
+
+    private func show(_ new: [UIImage]) {
+        photos = new
+        preview = StripRenderer.strip(new, scale: 2)
+    }
+
+    private func blink() {
+        flash = true
+        Task {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            flash = false
+        }
+    }
+
+    #if DEBUG
+    private func showDemo(_ name: String) {
+        let colors: [UIColor] = [.systemTeal, .systemOrange, .systemPink, .systemIndigo]
+        let samples = colors.map { color in
+            UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+                UIColor.white.setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 330, y: 120, width: 240, height: 280))
+                context.cgContext.fillEllipse(in: CGRect(x: 200, y: 430, width: 500, height: 400))
+            }
+        }
+        switch name {
+        case "shooting":
+            shotIndex = 1
+            nextShot = Date().addingTimeInterval(3600)
+            step = .shooting
+        case "review": show(samples); step = .review
+        case "printing": show(samples); step = .printing
+        case "done": show(samples); step = .done
+        case "failed": step = .shootingFailed("Sono arrivate 3 foto su 4")
+        default: break
+        }
+    }
+    #endif
+}

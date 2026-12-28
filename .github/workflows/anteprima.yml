@@ -1,0 +1,27 @@
+name: Anteprima schermate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Schermate
+        run: |
+          set -eo pipefail
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k in sorted(d) for x in d[k] if 'iPad' in x['name'] and ('A16' in x['name'] or 'Air 11' in x['name'])][-1])")
+          xcodebuild -project Photobooth.xcodeproj -scheme Photobooth -configuration Debug \
+            -destination "id=$DEV" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > b.log 2>&1 || { grep error: b.log; exit 1; }
+          xcrun simctl bootstatus "$DEV" -b > /dev/null
+          xcrun simctl install "$DEV" build/Build/Products/Debug-iphonesimulator/Photobooth.app
+          for s in welcome shooting review done failed; do
+            SIMCTL_CHILD_BOOTH_DEMO=$s xcrun simctl launch --terminate-running-process "$DEV" it.photobooth.prova > /dev/null
+            sleep 6
+            xcrun simctl io "$DEV" screenshot $s.png > /dev/null 2>&1
+            sips -Z 900 -s format jpeg -s formatOptions 60 $s.png --out $s.jpg > /dev/null
+            echo "IMG-BEGIN $s"; base64 -i $s.jpg | fold -w 1000; echo "IMG-END $s"
+          done

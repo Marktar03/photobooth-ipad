@@ -31,6 +31,7 @@ enum PTPCode {
     static let getObject: UInt16 = 0x1009
     static let ok: UInt16 = 0x2001
     static let notSupported: UInt16 = 0x2005
+    static let busy: UInt16 = 0x2019
 }
 
 struct PTPReply {
