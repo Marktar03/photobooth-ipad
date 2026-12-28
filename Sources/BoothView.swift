@@ -24,13 +24,15 @@ struct BoothView: View {
                 strip(height: stripHeight)
                     .frame(width: space.size.width * 0.44)
                 controls
-                    .safeAreaInset(edge: .bottom) {
-                        if model.step != .welcome {
-                            logo.frame(maxWidth: 300).padding(.bottom, 36)
-                        }
-                    }
                     .padding(.trailing, 36)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if model.step != .welcome {
+                            logo.frame(maxWidth: 300)
+                                .padding(.trailing, 36)
+                                .padding(.bottom, 44)
+                        }
+                    }
             }
             .frame(width: space.size.width, height: space.size.height)
         }
