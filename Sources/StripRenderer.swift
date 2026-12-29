@@ -29,27 +29,40 @@ enum StripRenderer {
         }
     }
 
-    /// Il logo per la stampa è già disegnato punto per punto, in solo nero.
-    private static let logoSize = UIImage(named: "LogoPrint")?.size ?? .zero
-    static let height: CGFloat = 12 + 330 * 4 + 14 * 3 + 20 + logoSize.height + 16
+    /// Le iniziali per la stampa sono già disegnate punto per punto, in solo nero.
+    private static let initialsSize = UIImage(named: "MMPrint")?.size ?? .zero
+    static let height: CGFloat = 12 + 330 * 4 + 14 * 3 + 22 + initialsSize.height + 20
 
-    private static func drawLogo(_ style: Style) {
-        let logo: UIImage?
+    /// In fondo alla striscia: "M&M" a sinistra e la data a destra.
+    private static func drawFooter(_ style: Style, date: Date, in context: CGContext) {
+        let bottom = height - 20
+        let initials: UIImage?
+        let dateColor: UIColor
         switch style {
-        case .preview: logo = UIImage(named: "LogoColor")?.withTintColor(.black)
-        case .print: logo = UIImage(named: "LogoPrint")
-        case .color: logo = UIImage(named: "LogoColor")
+        case .preview:
+            initials = UIImage(named: "MMColor")?.withTintColor(.black)
+            dateColor = .black
+        case .print:
+            initials = UIImage(named: "MMPrint")
+            dateColor = .black
+        case .color:
+            initials = UIImage(named: "MMColor")
+            dateColor = UIColor(red: 1, green: 0.38, blue: 0.08, alpha: 1)
         }
-        logo?.draw(in: CGRect(x: (width - logoSize.width) / 2, y: height - 16 - logoSize.height,
-                              width: logoSize.width, height: logoSize.height))
+        initials?.draw(in: CGRect(x: 16, y: bottom - initialsSize.height,
+                                  width: initialsSize.width, height: initialsSize.height))
+        context.saveGState()
+        context.setShouldAntialias(style != .print)
+        FilmDate.draw(date, right: width - 18, bottom: bottom - 2, color: dateColor, in: context)
+        context.restoreGState()
     }
 
     /// Quattro foto quasi quadrate in verticale: lo stesso disegno serve per
     /// l'anteprima, la stampa e la copia a colori. I posti vuoti restano grigi.
-    static func strip(_ photos: [UIImage], style: Style) -> UIImage {
+    static func strip(_ photos: [UIImage], style: Style, date: Date = Date()) -> UIImage {
         let margin: CGFloat = 12, gap: CGFloat = 14, photoHeight: CGFloat = 330
         return canvas(height: height, scale: style.scale) { context in
-            drawLogo(style)
+            drawFooter(style, date: date, in: context)
             for i in 0..<4 {
                 let frame = CGRect(x: margin, y: margin + CGFloat(i) * (photoHeight + gap),
                                    width: width - margin * 2, height: photoHeight)

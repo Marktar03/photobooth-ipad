@@ -35,6 +35,8 @@ final class BoothModel: ObservableObject {
     private let printer: ThermalPrinter
     private var photos: [UIImage] = []
     private var isSaved = false
+    /// Giorno dello scatto: resta uguale fra anteprima, stampa e copia salvata.
+    private var stripDate = Date()
     private var visit = 0
 
     init(camera: CanonCamera, printer: ThermalPrinter) {
@@ -63,6 +65,7 @@ final class BoothModel: ObservableObject {
     func shoot() {
         guard step != .shooting, step != .receiving, step != .saving, step != .printing else { return }
         visit += 1
+        stripDate = Date()
         show([])
         isSaved = false
         saveFailed = false
@@ -99,7 +102,7 @@ final class BoothModel: ObservableObject {
         step = .printing
         Task {
             await saveStrip()
-            let rows = StripRenderer.rows(from: StripRenderer.strip(photos, style: .print), enhance: true)
+            let rows = StripRenderer.rows(from: StripRenderer.strip(photos, style: .print, date: stripDate), enhance: true)
             if await printer.printRows(rows) {
                 await finish(printed: true)
             } else {
@@ -125,7 +128,7 @@ final class BoothModel: ObservableObject {
 
     private func saveStrip() async {
         if !isSaved {
-            isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color))
+            isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color, date: stripDate))
         }
         wasSaved = isSaved
     }
@@ -141,13 +144,14 @@ final class BoothModel: ObservableObject {
 
     func goHome() {
         visit += 1
+        stripDate = Date()
         show([])
         step = .welcome
     }
 
     private func show(_ new: [UIImage]) {
         photos = new
-        preview = StripRenderer.strip(new, style: .preview)
+        preview = StripRenderer.strip(new, style: .preview, date: stripDate)
     }
 
     private func blink() {
@@ -171,7 +175,10 @@ final class BoothModel: ObservableObject {
             }
         }
         if name.hasPrefix("welcome") {
-            camera.live.frame = samples[0]
+            let strip = StripRenderer.strip(samples, style: .color)
+            let side = CGFloat(strip.cgImage!.width)
+            let crop = CGRect(x: 0, y: CGFloat(strip.cgImage!.height) - side * 330 / 360, width: side, height: side * 330 / 360)
+            camera.live.frame = UIImage(cgImage: strip.cgImage!.cropping(to: crop)!)
             camera.live.state = .running
         }
         if name == "welcome-land" {
@@ -183,6 +190,7 @@ final class BoothModel: ObservableObject {
             shotIndex = 1
             nextShot = Date().addingTimeInterval(3600)
             step = .shooting
+        case "print": step = .review; preview = StripRenderer.strip(samples, style: .print)
         case "review": show(samples); step = .review
         case "printing": show(samples); step = .printing
         case "saved": show(samples); wasPrinted = false; step = .done
