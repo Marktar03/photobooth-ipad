@@ -9,6 +9,7 @@ final class BoothModel: ObservableObject {
         case shooting
         case receiving
         case review
+        case saving
         case printing
         case done
         case shootingFailed(String)
@@ -27,6 +28,8 @@ final class BoothModel: ObservableObject {
     @Published private(set) var nextShot: Date?
     @Published private(set) var flash = false
     @Published private(set) var wasSaved = true
+    @Published private(set) var wasPrinted = true
+    @Published private(set) var saveFailed = false
 
     private let camera: CanonCamera
     private let printer: ThermalPrinter
@@ -58,10 +61,11 @@ final class BoothModel: ObservableObject {
 
     /// Vale sia per "Scatto" sia per "Rifai".
     func shoot() {
-        guard step != .shooting, step != .receiving, step != .printing else { return }
+        guard step != .shooting, step != .receiving, step != .saving, step != .printing else { return }
         visit += 1
         show([])
         isSaved = false
+        saveFailed = false
         nextShot = nil
         shotIndex = 0
         step = .shooting
@@ -94,20 +98,45 @@ final class BoothModel: ObservableObject {
         guard step == .review || step == .printFailed else { return }
         step = .printing
         Task {
-            if !isSaved {
-                isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color))
-                wasSaved = isSaved
-            }
+            await saveStrip()
             let rows = StripRenderer.rows(from: StripRenderer.strip(photos, style: .print), enhance: true)
             if await printer.printRows(rows) {
-                step = .done
-                let current = visit
-                try? await Task.sleep(nanoseconds: 12_000_000_000)
-                if step == .done, visit == current { goHome() }
+                await finish(printed: true)
             } else {
                 step = .printFailed
             }
         }
+    }
+
+    /// Salva la striscia a colori senza mandarla alla stampantina.
+    func saveOnly() {
+        guard step == .review else { return }
+        step = .saving
+        Task {
+            await saveStrip()
+            if isSaved {
+                await finish(printed: false)
+            } else {
+                saveFailed = true
+                step = .review
+            }
+        }
+    }
+
+    private func saveStrip() async {
+        if !isSaved {
+            isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color))
+        }
+        wasSaved = isSaved
+    }
+
+    /// Mostra la schermata finale e dopo un po' torna all'inizio.
+    private func finish(printed: Bool) async {
+        wasPrinted = printed
+        step = .done
+        let current = visit
+        try? await Task.sleep(nanoseconds: 12_000_000_000)
+        if step == .done, visit == current { goHome() }
     }
 
     func goHome() {
@@ -156,6 +185,7 @@ final class BoothModel: ObservableObject {
             step = .shooting
         case "review": show(samples); step = .review
         case "printing": show(samples); step = .printing
+        case "saved": show(samples); wasPrinted = false; step = .done
         case "done": show(samples); step = .done
         case "failed": step = .shootingFailed("Sono arrivate 3 foto su 4")
         default: break

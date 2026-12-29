@@ -98,6 +98,8 @@ struct BoothView: View {
         case .receiving:
             waiting("Fatto!", "Sto preparando la striscia…")
         case .review: review
+        case .saving:
+            waiting("Salvo", "La striscia va nell'album…")
         case .printing:
             waiting("In stampa", "La striscia sta uscendo…")
         case .done: done
@@ -179,17 +181,25 @@ struct BoothView: View {
     }
 
     private var review: some View {
-        message("Vi piace?", "La copia a colori viene salvata quando stampate.") {
+        message("Vi piace?", model.saveFailed
+                ? "Salvataggio non riuscito: riprovate."
+                : "La copia a colori viene salvata anche quando stampate.") {
             BigButton("Stampa", filled: true) { model.confirm() }
+            BigButton("Salva senza stampare", filled: false) { model.saveOnly() }
             BigButton("Rifai", filled: false) { model.shoot() }
         }
     }
 
     private var done: some View {
-        message("Ecco fatto!", model.wasSaved ? "Ritirate la vostra striscia."
-                : "Ritirate la striscia. La copia a colori non è stata salvata.") {
+        message("Ecco fatto!", doneText) {
             BigButton("Nuove foto", filled: true) { model.goHome() }
         }
+    }
+
+    private var doneText: String {
+        if !model.wasPrinted { return "La vostra striscia è stata salvata." }
+        return model.wasSaved ? "Ritirate la vostra striscia."
+            : "Ritirate la striscia. La copia a colori non è stata salvata."
     }
 
     private func waiting(_ title: String, _ text: String) -> some View {

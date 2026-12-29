@@ -18,7 +18,7 @@ jobs:
             -destination "id=$DEV" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > b.log 2>&1 || { grep error: b.log; exit 1; }
           xcrun simctl bootstatus "$DEV" -b > /dev/null
           xcrun simctl install "$DEV" build/Build/Products/Debug-iphonesimulator/Photobooth.app
-          for s in welcome welcome-land review; do
+          for s in saved review; do
             SIMCTL_CHILD_BOOTH_DEMO=$s xcrun simctl launch --terminate-running-process "$DEV" it.photobooth.prova > /dev/null
             sleep 6
             xcrun simctl io "$DEV" screenshot $s.png > /dev/null 2>&1
