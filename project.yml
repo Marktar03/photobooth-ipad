@@ -24,6 +24,7 @@ targets:
         CFBundleDisplayName: "M&MarkTheMoment"
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDevelopmentRegion: it
         UILaunchScreen: {}
         NSCameraUsageDescription: Serve per ricevere le foto dalla Canon collegata via cavo.
         NSBluetoothAlwaysUsageDescription: Serve per stampare sulla stampantina termica.

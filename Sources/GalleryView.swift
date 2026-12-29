@@ -59,13 +59,13 @@ struct GalleryView: View {
                     Button { selected = strip } label: {
                         VStack(spacing: 10) {
                             StripImage(strip: strip, width: 400)
-                            Text(strip.date, format: .dateTime.day().month().hour().minute())
+                            Text(strip.date, format: .dateTime.day().month().hour().minute().locale(Locale(identifier: "it_IT")))
                                 .font(.headline)
                                 .foregroundStyle(Palette.paper)
                         }
                     }
                     .buttonStyle(PressStyle())
-                    .accessibilityLabel(Text("Striscia del ") + Text(strip.date, format: .dateTime.day().month().hour().minute()))
+                    .accessibilityLabel(Text("Striscia del ") + Text(strip.date, format: .dateTime.day().month().hour().minute().locale(Locale(identifier: "it_IT"))))
                 }
             }
             .padding(.horizontal, 36)
@@ -109,7 +109,7 @@ private struct StripDetail: View {
                     .padding(.horizontal, 24)
                     .frame(width: space.size.width * 0.44, height: space.size.height)
                 VStack(spacing: 36) {
-                    Text(strip.date, format: .dateTime.day().month(.wide).year())
+                    Text(strip.date, format: .dateTime.day().month(.wide).year().locale(Locale(identifier: "it_IT")))
                         .font(.system(size: 42, weight: .bold, design: .serif))
                         .minimumScaleFactor(0.6)
                         .foregroundStyle(Palette.paper)
