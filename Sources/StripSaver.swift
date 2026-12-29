@@ -4,6 +4,8 @@ import UIKit
 /// Salva la striscia a colori nell'album "M&MarkTheMoment" dell'app Foto.
 enum StripSaver {
     private static let albumName = "M&MarkTheMoment"
+    /// Compreso l'album usato dalla prima versione.
+    static let albumNames = [albumName, "Photobooth"]
 
     static func requestPermission() {
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
@@ -11,23 +13,24 @@ enum StripSaver {
         }
     }
 
-    static func save(_ image: UIImage) async -> Bool {
+    static func save(_ image: UIImage, date: Date) async -> Bool {
         guard let data = image.jpegData(compressionQuality: 0.95) else { return false }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         do {
             guard status == .authorized || status == .limited else {
                 throw AppError("permesso Foto non concesso")
             }
-            var album = status == .authorized ? findAlbum() : nil
+            var album = status == .authorized ? findAlbum(albumName) : nil
             if album == nil, status == .authorized {
                 try await PHPhotoLibrary.shared().performChanges {
                     PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: albumName)
                 }
-                album = findAlbum()
+                album = findAlbum(albumName)
             }
             let target = album
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
+                request.creationDate = date
                 request.addResource(with: .photo, data: data, options: nil)
                 if let target, let asset = request.placeholderForCreatedAsset {
                     PHAssetCollectionChangeRequest(for: target)?.addAssets([asset] as NSArray)
@@ -37,24 +40,34 @@ enum StripSaver {
             return true
         } catch {
             logLine("Salvataggio in Foto fallito: \(error.localizedDescription)")
-            return saveToFiles(data)
+            return saveToFiles(data, date: date)
         }
     }
 
-    private static func findAlbum() -> PHAssetCollection? {
+    static func findAlbum(_ name: String) -> PHAssetCollection? {
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "title = %@", albumName)
+        options.predicate = NSPredicate(format: "title = %@", name)
         return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular,
                                                        options: options).firstObject
     }
 
+    private static var folder: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    static func savedFiles() -> [(url: URL, date: Date)] {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix("Striscia ") && $0.pathExtension == "jpg" }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast) }
+    }
+
     /// Riserva: la cartella M&MarkTheMoment dell'app File.
-    private static func saveToFiles(_ data: Data) -> Bool {
+    private static func saveToFiles(_ data: Data, date: Date) -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
-        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let url = folder.appendingPathComponent("Striscia \(formatter.string(from: Date())).jpg")
+        let url = folder.appendingPathComponent("Striscia \(formatter.string(from: date)).jpg")
         do {
             try data.write(to: url)
             logLine("Striscia salvata in File")

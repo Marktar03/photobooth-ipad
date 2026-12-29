@@ -1,12 +1,51 @@
 import SwiftUI
 
 /// Colori presi dal logo.
-private enum Palette {
+enum Palette {
     static let night = Color(red: 0.02, green: 0.05, blue: 0.13)
     static let glow = Color(red: 0.06, green: 0.13, blue: 0.31)
     static let paper = Color.white
     static let accent = Color(red: 0.56, green: 0.68, blue: 0.95)
     static let ink = Color(red: 0.04, green: 0.09, blue: 0.24)
+}
+
+/// Sfondo blu sfumato, come quello del logo.
+struct Backdrop: View {
+    var body: some View {
+        GeometryReader { space in
+            RadialGradient(colors: [Palette.glow, Palette.night],
+                           center: UnitPoint(x: 0.7, y: 0.6), startRadius: 0,
+                           endRadius: max(space.size.width, space.size.height) * 0.75)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Pulsante secondario con icona.
+struct SmallButton: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+
+    init(_ title: String, icon: String, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Palette.paper)
+                .padding(.horizontal, 24)
+                .frame(minHeight: 64)
+                .background(Capsule().fill(Palette.glow))
+                .overlay(Capsule().strokeBorder(Palette.paper, lineWidth: 3))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
 }
 
 /// Schermata per gli ospiti: striscia a sinistra, comandi a destra.
@@ -15,6 +54,7 @@ struct BoothView: View {
     @ObservedObject var camera: CanonCamera
     @ObservedObject var printer: ThermalPrinter
     @State private var showsPanel = false
+    @State private var showsGallery = false
 
     var body: some View {
         GeometryReader { space in
@@ -36,7 +76,7 @@ struct BoothView: View {
             }
             .frame(width: space.size.width, height: space.size.height)
         }
-        .background(backdrop)
+        .background(Backdrop())
         .overlay {
             Color.white
                 .opacity(model.flash ? 0.85 : 0)
@@ -44,22 +84,28 @@ struct BoothView: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .topTrailing) { panelCorner }
+        .overlay(alignment: .bottomTrailing) {
+            if model.step == .welcome {
+                SmallButton("Le strisce", icon: "photo.stack") { showsGallery = true }
+                    .padding(.trailing, 32)
+                    .padding(.bottom, 32)
+            }
+        }
+        .fullScreenCover(isPresented: $showsGallery) { GalleryView(printer: printer) }
         .fullScreenCover(isPresented: $showsPanel) {
             ContentView(camera: camera, printer: printer, log: DiagnosticLog.shared)
         }
-        .onChange(of: showsPanel) { _, open in model.isPanelOpen = open }
+        .onChange(of: showsPanel || showsGallery) { _, open in model.isCovered = open }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .onAppear { model.start() }
-    }
-
-    private var backdrop: some View {
-        GeometryReader { space in
-            RadialGradient(colors: [Palette.glow, Palette.night],
-                           center: UnitPoint(x: 0.7, y: 0.6), startRadius: 0,
-                           endRadius: max(space.size.width, space.size.height) * 0.75)
+        .onAppear {
+            model.start()
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["BOOTH_DEMO"]?.hasPrefix("gallery") == true {
+                showsGallery = true
+            }
+            #endif
         }
-        .ignoresSafeArea()
     }
 
     private var logo: some View {
@@ -243,7 +289,7 @@ struct BoothView: View {
     }
 }
 
-private struct BigButton: View {
+struct BigButton: View {
     let title: String
     let filled: Bool
     let action: () -> Void
@@ -278,7 +324,7 @@ private struct BigButton: View {
     }
 }
 
-private struct PressStyle: ButtonStyle {
+struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.95 : 1)

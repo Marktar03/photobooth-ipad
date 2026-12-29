@@ -91,6 +91,21 @@ enum StripRenderer {
         }
     }
 
+    /// Prepara per la stampa una striscia salvata a colori: riprende le quattro foto
+    /// e ridisegna "M&M" e data in nero pieno, perché restino nitidi.
+    static func reprint(_ saved: UIImage, date: Date) -> UIImage {
+        let photosEnd: CGFloat = 12 + 330 * 4 + 14 * 3
+        return canvas(height: height) { context in
+            context.saveGState()
+            context.clip(to: CGRect(x: 0, y: 0, width: width, height: photosEnd))
+            context.interpolationQuality = .high
+            saved.draw(in: CGRect(x: 0, y: 0, width: width,
+                                  height: width * saved.size.height / saved.size.width))
+            context.restoreGState()
+            drawFooter(.print, date: date, in: context)
+        }
+    }
+
     static func testPage() -> UIImage {
         canvas(height: 260) { context in
             UIColor.black.setStroke()

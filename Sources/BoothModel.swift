@@ -19,8 +19,8 @@ final class BoothModel: ObservableObject {
     @Published private(set) var step: Step = .welcome {
         didSet { updateLive() }
     }
-    /// Il pannello di controllo copre la schermata: la live view si ferma.
-    var isPanelOpen = false {
+    /// Il pannello di controllo o la galleria coprono la schermata: la live view si ferma.
+    var isCovered = false {
         didSet { updateLive() }
     }
     @Published private(set) var preview = StripRenderer.strip([], style: .preview)
@@ -58,7 +58,7 @@ final class BoothModel: ObservableObject {
     }
 
     func updateLive() {
-        camera.setLive(step == .welcome && !isPanelOpen)
+        camera.setLive(step == .welcome && !isCovered)
     }
 
     /// Vale sia per "Scatto" sia per "Rifai".
@@ -128,7 +128,7 @@ final class BoothModel: ObservableObject {
 
     private func saveStrip() async {
         if !isSaved {
-            isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color, date: stripDate))
+            isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color, date: stripDate), date: stripDate)
         }
         wasSaved = isSaved
     }
@@ -163,9 +163,17 @@ final class BoothModel: ObservableObject {
     }
 
     #if DEBUG
-    private func showDemo(_ name: String) {
+    static func demoStrips() -> [SavedStrip] {
+        (0..<7).map { index in
+            let image = StripRenderer.strip(demoPhotos(), style: .color)
+            return SavedStrip(id: "\(index)", date: Date().addingTimeInterval(Double(index) * -4000),
+                              source: .sample(image))
+        }
+    }
+
+    private static func demoPhotos() -> [UIImage] {
         let colors: [UIColor] = [.systemTeal, .systemOrange, .systemPink, .systemIndigo]
-        let samples = colors.map { color in
+        return colors.map { color in
             UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).image { context in
                 color.setFill()
                 context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
@@ -174,6 +182,10 @@ final class BoothModel: ObservableObject {
                 context.cgContext.fillEllipse(in: CGRect(x: 200, y: 430, width: 500, height: 400))
             }
         }
+    }
+
+    private func showDemo(_ name: String) {
+        let samples = Self.demoPhotos()
         if name.hasPrefix("welcome") {
             let strip = StripRenderer.strip(samples, style: .color)
             let side = CGFloat(strip.cgImage!.width)
