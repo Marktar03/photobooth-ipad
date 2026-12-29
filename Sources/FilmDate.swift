@@ -2,11 +2,11 @@ import UIKit
 
 /// Data a segmenti come quella impressa dalle macchine a rullino: giorno, mese, 'anno.
 enum FilmDate {
-    static let digitHeight: CGFloat = 38
-    private static let digitWidth: CGFloat = 20
+    static let digitHeight: CGFloat = 35
+    private static let digitWidth: CGFloat = 18
     private static let thickness: CGFloat = 5
-    private static let digitGap: CGFloat = 5
-    private static let groupGap: CGFloat = 15
+    private static let digitGap: CGFloat = 4
+    private static let groupGap: CGFloat = 13
 
     /// Segmenti accesi per ogni cifra: alto, alto-destra, basso-destra, basso, basso-sinistra, alto-sinistra, centro.
     private static let segments: [[Int]] = [
