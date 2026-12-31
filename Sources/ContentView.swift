@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
+    @ObservedObject var model: BoothModel
     @ObservedObject var hub: CameraHub
     @ObservedObject var camera: CanonCamera
     @ObservedObject var printer: ThermalPrinter
@@ -10,6 +11,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             Form {
+                profileSection
                 shootingSection
                 cameraSection
                 printerSection
@@ -22,6 +24,24 @@ struct ContentView: View {
                     Button("Chiudi") { dismiss() }
                 }
             }
+        }
+    }
+
+    private var profileSection: some View {
+        Section {
+            Picker("In fondo alla striscia", selection: $model.profile) {
+                ForEach(FooterProfile.allCases) { Text($0.name).tag($0) }
+            }
+            Image(uiImage: StripRenderer.footerSample(model.profile))
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 340)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Esempio: \(model.profile.name)")
+        } header: {
+            Text("Profilo")
+        } footer: {
+            Text("Vale dalla prossima striscia. Le strisce già salvate si ristampano con il profilo che avevano.")
         }
     }
 

@@ -19,10 +19,29 @@ enum FilmDate {
         return String(format: "%02d %02d '%02d", parts.day ?? 0, parts.month ?? 0, (parts.year ?? 0) % 100)
     }
 
-    /// Disegna la data allineata a destra, con la base in `bottom`.
+    static func time(for date: Date) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    private static func width(of text: String) -> CGFloat {
+        text.enumerated().reduce(0) { $0 + advance($1.element, isLast: $1.offset == text.count - 1) }
+    }
+
+    /// Data allineata a destra, con la base in `bottom`.
     static func draw(_ date: Date, right: CGFloat, bottom: CGFloat, color: UIColor, in context: CGContext) {
-        let text = Array(text(for: date))
-        var x = right - text.enumerated().reduce(0) { $0 + advance($1.element, isLast: $1.offset == text.count - 1) }
+        let string = text(for: date)
+        draw(string, left: right - width(of: string), bottom: bottom, color: color, in: context)
+    }
+
+    /// Ora allineata a sinistra.
+    static func drawTime(_ date: Date, left: CGFloat, bottom: CGFloat, color: UIColor, in context: CGContext) {
+        draw(time(for: date), left: left, bottom: bottom, color: color, in: context)
+    }
+
+    private static func draw(_ string: String, left: CGFloat, bottom: CGFloat, color: UIColor, in context: CGContext) {
+        let text = Array(string)
+        var x = left
         let top = bottom - digitHeight
         color.setFill()
         for (index, character) in text.enumerated() {
@@ -30,6 +49,9 @@ enum FilmDate {
                 for segment in segments[digit] { fill(segment, x: x, top: top, in: context) }
             } else if character == "'" {
                 context.fill(CGRect(x: x, y: top, width: thickness, height: 11))
+            } else if character == ":" {
+                context.fill(CGRect(x: x, y: top + 10, width: thickness, height: thickness))
+                context.fill(CGRect(x: x, y: top + 21, width: thickness, height: thickness))
             }
             x += advance(character, isLast: index == text.count - 1)
         }
@@ -38,7 +60,7 @@ enum FilmDate {
     private static func advance(_ character: Character, isLast: Bool) -> CGFloat {
         switch character {
         case " ": return groupGap - digitGap
-        case "'": return thickness + digitGap
+        case "'", ":": return thickness + digitGap
         default: return digitWidth + (isLast ? 0 : digitGap)
         }
     }

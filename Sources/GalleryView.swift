@@ -149,7 +149,7 @@ private struct StripDetail: View {
                 result = "Non riesco ad aprire questa striscia."
                 return
             }
-            let page = StripRenderer.reprint(image, date: strip.date)
+            let page = StripRenderer.reprint(image, date: strip.date, profile: .saved(for: strip.id))
             let printed = await printer.printRows(StripRenderer.rows(from: page, enhance: true))
             result = printed ? "Ecco fatto! Ritirate la striscia."
                 : "Stampa non riuscita: controlla la carta e riprova."

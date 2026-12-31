@@ -38,7 +38,7 @@ final class StripLibrary: ObservableObject {
             }
         }
         for (url, date) in StripSaver.savedFiles() {
-            found.append(SavedStrip(id: url.path, date: date, source: .file(url)))
+            found.append(SavedStrip(id: url.lastPathComponent, date: date, source: .file(url)))
         }
         strips = found.sorted { $0.date > $1.date }
     }

@@ -96,7 +96,7 @@ struct BoothView: View {
         }
         .fullScreenCover(isPresented: $showsGallery) { GalleryView(printer: printer) }
         .fullScreenCover(isPresented: $showsPanel) {
-            ContentView(hub: camera, camera: camera.canon, printer: printer, log: DiagnosticLog.shared)
+            ContentView(model: model, hub: camera, camera: camera.canon, printer: printer, log: DiagnosticLog.shared)
         }
         .onChange(of: showsPanel || showsGallery) { _, open in model.isCovered = open }
         .statusBarHidden()

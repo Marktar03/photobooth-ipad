@@ -33,8 +33,8 @@ enum StripRenderer {
     private static let initialsSize = UIImage(named: "MMPrint")?.size ?? .zero
     static let height: CGFloat = 12 + 330 * 4 + 14 * 3 + 22 + initialsSize.height + 20
 
-    /// In fondo alla striscia: "M&M" a sinistra e la data a destra.
-    private static func drawFooter(_ style: Style, date: Date, in context: CGContext) {
+    /// In fondo alla striscia: a sinistra "M&M" o l'ora, a destra la data.
+    private static func drawFooter(_ style: Style, date: Date, profile: FooterProfile, in context: CGContext) {
         let bottom = height - 20
         let initials: UIImage?
         let dateColor: UIColor
@@ -49,20 +49,26 @@ enum StripRenderer {
             initials = UIImage(named: "MMColor")
             dateColor = UIColor(red: 1, green: 0.38, blue: 0.08, alpha: 1)
         }
-        initials?.draw(in: CGRect(x: 16, y: bottom - initialsSize.height,
-                                  width: initialsSize.width, height: initialsSize.height))
+        if profile == .initials {
+            initials?.draw(in: CGRect(x: 16, y: bottom - initialsSize.height,
+                                      width: initialsSize.width, height: initialsSize.height))
+        }
         context.saveGState()
         context.setShouldAntialias(style != .print)
+        if profile == .dateTime {
+            FilmDate.drawTime(date, left: 18, bottom: bottom - 2, color: dateColor, in: context)
+        }
         FilmDate.draw(date, right: width - 18, bottom: bottom - 2, color: dateColor, in: context)
         context.restoreGState()
     }
 
     /// Quattro foto quasi quadrate in verticale: lo stesso disegno serve per
     /// l'anteprima, la stampa e la copia a colori. I posti vuoti restano grigi.
-    static func strip(_ photos: [UIImage], style: Style, date: Date = Date()) -> UIImage {
+    static func strip(_ photos: [UIImage], style: Style, date: Date = Date(),
+                      profile: FooterProfile = .selected) -> UIImage {
         let margin: CGFloat = 12, gap: CGFloat = 14, photoHeight: CGFloat = 330
         return canvas(height: height, scale: style.scale) { context in
-            drawFooter(style, date: date, in: context)
+            drawFooter(style, date: date, profile: profile, in: context)
             for i in 0..<4 {
                 let frame = CGRect(x: margin, y: margin + CGFloat(i) * (photoHeight + gap),
                                    width: width - margin * 2, height: photoHeight)
@@ -93,7 +99,7 @@ enum StripRenderer {
 
     /// Prepara per la stampa una striscia salvata a colori: riprende le quattro foto
     /// e ridisegna "M&M" e data in nero pieno, perché restino nitidi.
-    static func reprint(_ saved: UIImage, date: Date) -> UIImage {
+    static func reprint(_ saved: UIImage, date: Date, profile: FooterProfile) -> UIImage {
         let photosEnd: CGFloat = 12 + 330 * 4 + 14 * 3
         return canvas(height: height) { context in
             context.saveGState()
@@ -102,7 +108,16 @@ enum StripRenderer {
             saved.draw(in: CGRect(x: 0, y: 0, width: width,
                                   height: width * saved.size.height / saved.size.width))
             context.restoreGState()
-            drawFooter(.print, date: date, in: context)
+            drawFooter(.print, date: date, profile: profile, in: context)
+        }
+    }
+
+    /// Il solo fondo della striscia, da mostrare nelle impostazioni.
+    static func footerSample(_ profile: FooterProfile) -> UIImage {
+        let sampleHeight = initialsSize.height + 40
+        return canvas(height: sampleHeight, scale: 2) { context in
+            context.translateBy(x: 0, y: sampleHeight - height)
+            drawFooter(.color, date: Date(), profile: profile, in: context)
         }
     }
 

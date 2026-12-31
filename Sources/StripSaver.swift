@@ -13,7 +13,7 @@ enum StripSaver {
         }
     }
 
-    static func save(_ image: UIImage, date: Date) async -> Bool {
+    static func save(_ image: UIImage, date: Date, profile: FooterProfile) async -> Bool {
         guard let data = image.jpegData(compressionQuality: 0.95) else { return false }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         do {
@@ -32,6 +32,7 @@ enum StripSaver {
                 let request = PHAssetCreationRequest.forAsset()
                 request.creationDate = date
                 request.addResource(with: .photo, data: data, options: nil)
+                if let id = request.placeholderForCreatedAsset?.localIdentifier { profile.remember(for: id) }
                 if let target, let asset = request.placeholderForCreatedAsset {
                     PHAssetCollectionChangeRequest(for: target)?.addAssets([asset] as NSArray)
                 }
@@ -40,7 +41,7 @@ enum StripSaver {
             return true
         } catch {
             logLine("Salvataggio in Foto fallito: \(error.localizedDescription)")
-            return saveToFiles(data, date: date)
+            return saveToFiles(data, date: date, profile: profile)
         }
     }
 
@@ -63,13 +64,14 @@ enum StripSaver {
     }
 
     /// Riserva: la cartella M&MarkTheMoment dell'app File.
-    private static func saveToFiles(_ data: Data, date: Date) -> Bool {
+    private static func saveToFiles(_ data: Data, date: Date, profile: FooterProfile) -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
         let url = folder.appendingPathComponent("Striscia \(formatter.string(from: date)).jpg")
         do {
             try data.write(to: url)
+            profile.remember(for: url.lastPathComponent)
             logLine("Striscia salvata in File")
             return true
         } catch {

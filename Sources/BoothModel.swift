@@ -37,6 +37,16 @@ final class BoothModel: ObservableObject {
     private var isSaved = false
     /// Giorno dello scatto: resta uguale fra anteprima, stampa e copia salvata.
     private var stripDate = Date()
+    private var stripProfile = FooterProfile.selected
+    private var clock: Task<Void, Never>?
+
+    /// Scelto nelle impostazioni; vale dalla prossima striscia.
+    @Published var profile = FooterProfile.selected {
+        didSet {
+            FooterProfile.selected = profile
+            if step == .welcome { refreshEmptyStrip() }
+        }
+    }
     private var visit = 0
 
     init(camera: CameraHub, printer: ThermalPrinter) {
@@ -55,6 +65,7 @@ final class BoothModel: ObservableObject {
         camera.canon.start()
         printer.start()
         updateLive()
+        startClock()
     }
 
     func updateLive() {
@@ -66,8 +77,7 @@ final class BoothModel: ObservableObject {
         guard step != .shooting, step != .receiving, step != .saving, step != .printing else { return }
         visit += 1
         camera.lock()
-        stripDate = Date()
-        show([])
+        refreshEmptyStrip()
         isSaved = false
         saveFailed = false
         nextShot = nil
@@ -102,7 +112,7 @@ final class BoothModel: ObservableObject {
         step = .printing
         Task {
             await saveStrip()
-            let rows = StripRenderer.rows(from: StripRenderer.strip(photos, style: .print, date: stripDate), enhance: true)
+            let rows = StripRenderer.rows(from: StripRenderer.strip(photos, style: .print, date: stripDate, profile: stripProfile), enhance: true)
             if await printer.printRows(rows) {
                 await finish(printed: true)
             } else {
@@ -128,7 +138,8 @@ final class BoothModel: ObservableObject {
 
     private func saveStrip() async {
         if !isSaved {
-            isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color, date: stripDate), date: stripDate)
+            isSaved = await StripSaver.save(StripRenderer.strip(photos, style: .color, date: stripDate, profile: stripProfile),
+                                              date: stripDate, profile: stripProfile)
         }
         wasSaved = isSaved
     }
@@ -144,14 +155,34 @@ final class BoothModel: ObservableObject {
 
     func goHome() {
         visit += 1
-        stripDate = Date()
-        show([])
+        refreshEmptyStrip()
         step = .welcome
+    }
+
+    private func refreshEmptyStrip() {
+        stripDate = Date()
+        stripProfile = profile
+        show([])
+    }
+
+    /// Nella prima pagina data e ora restano aggiornate.
+    private func startClock() {
+        clock?.cancel()
+        clock = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self else { return }
+                if self.step == .welcome,
+                   !Calendar.current.isDate(self.stripDate, equalTo: Date(), toGranularity: .minute) {
+                    self.refreshEmptyStrip()
+                }
+            }
+        }
     }
 
     private func show(_ new: [UIImage]) {
         photos = new
-        preview = StripRenderer.strip(new, style: .preview, date: stripDate)
+        preview = StripRenderer.strip(new, style: .preview, date: stripDate, profile: stripProfile)
     }
 
     private func blink() {
@@ -200,6 +231,8 @@ final class BoothModel: ObservableObject {
             shotIndex = 1
             nextShot = Date().addingTimeInterval(60)
             step = .shooting
+        case "time": profile = .dateTime; stripProfile = .dateTime; show(samples); step = .review
+        case "time-print": step = .review; preview = StripRenderer.strip(samples, style: .print, profile: .dateTime)
         case "print": step = .review; preview = StripRenderer.strip(samples, style: .print)
         case "review": show(samples); step = .review
         case "printing": show(samples); step = .printing
