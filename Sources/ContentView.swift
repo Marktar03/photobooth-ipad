@@ -61,6 +61,7 @@ struct ContentView: View {
                                value: hub.interval == 1 ? "1 secondo" : "\(hub.interval) secondi")
             }
             Toggle("Diretta durante gli scatti", isOn: $hub.liveWhileShooting)
+            Toggle("Flash dello schermo (fotocamera frontale)", isOn: $hub.screenFlash)
         } header: {
             Text("Scatti")
         } footer: {

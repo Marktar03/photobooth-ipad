@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftUI
 import UIKit
 
@@ -80,55 +79,18 @@ private struct CanonFeedView: View {
     }
 }
 
-/// Anteprima fluida della fotocamera dell'iPad.
+/// Mostra l'anteprima della fotocamera dell'iPad, spostando l'unica vista da una schermata all'altra.
 private struct IPadPreview: UIViewRepresentable {
-    @ObservedObject var camera: IPadCamera
+    let camera: IPadCamera
 
-    func makeUIView(context: Context) -> PreviewView {
-        let view = PreviewView()
-        view.previewLayer.session = camera.session
-        view.previewLayer.videoGravity = .resizeAspectFill
-        return view
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        let preview = camera.previewView
+        preview.frame = host.bounds
+        preview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(preview)
+        return host
     }
 
-    func updateUIView(_ view: PreviewView, context: Context) {
-        view.follow(camera.device)
-    }
-
-    final class PreviewView: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
-
-        private var rotation: AVCaptureDevice.RotationCoordinator?
-        private var observation: NSKeyValueObservation?
-        private var deviceID: String?
-
-        func follow(_ device: AVCaptureDevice?) {
-            if device?.uniqueID != deviceID {
-                deviceID = device?.uniqueID
-                rotation = device.map { AVCaptureDevice.RotationCoordinator(device: $0, previewLayer: previewLayer) }
-                observation = rotation?.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] _, _ in
-                    DispatchQueue.main.async { self?.align() }
-                }
-            }
-            align()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            align()
-        }
-
-        private func align() {
-            guard let connection = previewLayer.connection else { return }
-            if let angle = rotation?.videoRotationAngleForHorizonLevelPreview,
-               connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle {
-                connection.videoRotationAngle = angle
-            }
-            if connection.isVideoMirroringSupported {
-                connection.automaticallyAdjustsVideoMirroring = false
-                connection.isVideoMirrored = true
-            }
-        }
-    }
+    func updateUIView(_ host: UIView, context: Context) {}
 }

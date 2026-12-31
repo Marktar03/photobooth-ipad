@@ -28,7 +28,14 @@ final class CameraHub: ObservableObject {
         }
     }
 
+    /// Lo schermo bianco fa da flash con la fotocamera frontale.
+    @Published var screenFlash = UserDefaults.standard.object(forKey: "screenFlash") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(screenFlash, forKey: "screenFlash") }
+    }
+
     private var wantsLive = false
+    /// La fotocamera dell'iPad resta accesa per tutto il percorso, così è sempre pronta.
+    private var keepsReady = false
     /// Durante una sequenza la fotocamera non cambia, neanche se la Canon si collega o si stacca.
     private var locked: Bool?
     private var subscriptions: Set<AnyCancellable> = []
@@ -52,6 +59,8 @@ final class CameraHub: ObservableObject {
         return choice == Self.canonID || (choice == Self.automatic && canon.canShoot)
     }
 
+    var usesScreenFlash: Bool { screenFlash && !usesCanon && ipad.device?.position == .front }
+
     var canShoot: Bool { usesCanon ? canon.canShoot : ipad.canShoot }
 
     /// Con la Canon la diretta può interferire con gli scatti: se succede si passa al metodo classico.
@@ -73,21 +82,22 @@ final class CameraHub: ObservableObject {
         interval == 1 ? "una al secondo" : "una ogni \(interval) secondi"
     }
 
-    func setLive(_ wanted: Bool) {
+    func setLive(_ wanted: Bool, keepReady: Bool) {
         wantsLive = wanted
+        keepsReady = keepReady
         canon.setLive(wanted && usesCanon)
-        ipad.setRunning(wanted && !usesCanon)
+        ipad.setRunning(keepReady && !usesCanon)
     }
 
     private func apply() {
         if canon.wantsLive != (wantsLive && usesCanon) { canon.setLive(wantsLive && usesCanon) }
-        ipad.setRunning(wantsLive && !usesCanon)
+        ipad.setRunning(keepsReady && !usesCanon)
     }
 
     /// Da chiamare appena parte la sequenza, prima di cambiare schermata.
     func lock() { locked = usesCanon }
 
-    func shootBurst(onNext: (Int, Date) -> Void, onShot: (Int) -> Void,
+    func shootBurst(onNext: (Int, Date) -> Void, onFlash: (Bool) -> Void, onShot: (Int) -> Void,
                     onPhotos: ([UIImage]) -> Void) async throws -> [UIImage] {
         defer {
             locked = nil
@@ -99,6 +109,7 @@ final class CameraHub: ObservableObject {
                                               onNext: onNext, onShot: onShot, onPhotos: onPhotos)
         }
         return try await ipad.shootBurst(count: 4, interval: Double(interval), firstDelay: 3,
-                                         onNext: onNext, onShot: onShot, onPhotos: onPhotos)
+                                         screenFlash: usesScreenFlash,
+                                         onNext: onNext, onFlash: onFlash, onShot: onShot, onPhotos: onPhotos)
     }
 }

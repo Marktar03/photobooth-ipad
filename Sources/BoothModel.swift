@@ -69,7 +69,8 @@ final class BoothModel: ObservableObject {
     }
 
     func updateLive() {
-        camera.setLive(!isCovered && (step == .welcome || (step == .shooting && camera.showsLiveWhileShooting)))
+        camera.setLive(!isCovered && (step == .welcome || (step == .shooting && camera.showsLiveWhileShooting)),
+                       keepReady: !isCovered)
     }
 
     /// Vale sia per "Scatto" sia per "Rifai".
@@ -90,8 +91,9 @@ final class BoothModel: ObservableObject {
                         self.shotIndex = index
                         self.nextShot = date
                     },
+                    onFlash: { self.flash = $0 },
                     onShot: { index in
-                        self.blink()
+                        if !self.camera.usesScreenFlash { self.blink() }
                         if index == 3 {
                             self.nextShot = nil
                             self.step = .receiving

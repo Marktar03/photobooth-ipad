@@ -82,7 +82,7 @@ struct BoothView: View {
         }
         .overlay {
             Color.white
-                .opacity(model.flash ? 0.85 : 0)
+                .opacity(model.flash ? 1 : 0)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         }
