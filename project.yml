@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.5"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "1.6"
+    CURRENT_PROJECT_VERSION: "7"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     TARGETED_DEVICE_FAMILY: "2"
 targets:
@@ -26,7 +26,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: it
         UILaunchScreen: {}
-        NSCameraUsageDescription: Serve per ricevere le foto dalla Canon collegata via cavo.
+        NSCameraUsageDescription: Serve per scattare le foto, con la Canon collegata via cavo o con la fotocamera dell'iPad.
         NSBluetoothAlwaysUsageDescription: Serve per stampare sulla stampantina termica.
         NSPhotoLibraryUsageDescription: Serve per salvare le strisce a colori nell'album M&MarkTheMoment.
         NSPhotoLibraryAddUsageDescription: Serve per salvare le strisce a colori.

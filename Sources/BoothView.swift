@@ -51,7 +51,7 @@ struct SmallButton: View {
 /// Schermata per gli ospiti: striscia a sinistra, comandi a destra.
 struct BoothView: View {
     @ObservedObject var model: BoothModel
-    @ObservedObject var camera: CanonCamera
+    @ObservedObject var camera: CameraHub
     @ObservedObject var printer: ThermalPrinter
     @State private var showsPanel = false
     @State private var showsGallery = false
@@ -78,6 +78,9 @@ struct BoothView: View {
         }
         .background(Backdrop())
         .overlay {
+            if model.step == .shooting, camera.showsLiveWhileShooting { liveCountdown }
+        }
+        .overlay {
             Color.white
                 .opacity(model.flash ? 0.85 : 0)
                 .ignoresSafeArea()
@@ -86,14 +89,14 @@ struct BoothView: View {
         .overlay(alignment: .topTrailing) { panelCorner }
         .overlay(alignment: .bottomTrailing) {
             if model.step == .welcome {
-                SmallButton("Le strisce", icon: "photo.stack") { showsGallery = true }
+                SmallButton("Le Foto", icon: "photo.stack") { showsGallery = true }
                     .padding(.trailing, 32)
                     .padding(.bottom, 32)
             }
         }
         .fullScreenCover(isPresented: $showsGallery) { GalleryView(printer: printer) }
         .fullScreenCover(isPresented: $showsPanel) {
-            ContentView(camera: camera, printer: printer, log: DiagnosticLog.shared)
+            ContentView(hub: camera, camera: camera.canon, printer: printer, log: DiagnosticLog.shared)
         }
         .onChange(of: showsPanel || showsGallery) { _, open in model.isCovered = open }
         .statusBarHidden()
@@ -104,6 +107,7 @@ struct BoothView: View {
             if ProcessInfo.processInfo.environment["BOOTH_DEMO"]?.hasPrefix("gallery") == true {
                 showsGallery = true
             }
+            if ProcessInfo.processInfo.environment["BOOTH_DEMO"] == "settings" { showsPanel = true }
             #endif
         }
     }
@@ -168,11 +172,11 @@ struct BoothView: View {
     private func welcome(height: CGFloat) -> some View {
         VStack(spacing: 24) {
             logo
-            Text("4 foto, una ogni 3 secondi.\nGuardate l'obiettivo!")
+            Text("4 foto, \(camera.intervalText).\nGuardate l'obiettivo!")
                 .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(Palette.paper.opacity(0.85))
                 .multilineTextAlignment(.center)
-            LiveFrameView(feed: camera.live) { model.updateLive() }
+            LiveFrameView(hub: camera) { model.updateLive() }
                 .frame(maxHeight: height * 0.40)
             Button { model.shoot() } label: {
                 Text("SCATTO")
@@ -190,7 +194,7 @@ struct BoothView: View {
             .opacity(camera.canShoot || isDemo ? 1 : 0.4)
             VStack(spacing: 6) {
                 if !isDemo {
-                    if !camera.canShoot { Text("Attendo la Canon: controlla che sia accesa e collegata") }
+                    if !camera.canShoot { Text(camera.waitingText) }
                     if !printer.isReady { Text("Attendo la stampantina: controlla che sia accesa") }
                 }
             }
@@ -198,6 +202,32 @@ struct BoothView: View {
             .foregroundStyle(Palette.paper.opacity(0.85))
             .multilineTextAlignment(.center)
         }
+    }
+
+    /// Durante gli scatti: la diretta in grande con il conto alla rovescia sopra.
+    private var liveCountdown: some View {
+        GeometryReader { space in
+            let height = min(space.size.height - 230, space.size.width * 0.92 / StripRenderer.photoRatio)
+            VStack(spacing: 26) {
+                Text("Foto \(model.shotIndex + 1) di 4")
+                    .font(.system(size: 40, weight: .bold))
+                LiveFrameView(hub: camera) {}
+                    .frame(width: height * StripRenderer.photoRatio, height: height)
+                    .overlay(alignment: .bottom) {
+                        TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
+                            Text(countText(at: timeline.date))
+                                .font(.system(size: 190, weight: .bold, design: .serif))
+                                .monospacedDigit()
+                                .shadow(color: .black.opacity(0.7), radius: 14)
+                        }
+                    }
+                Text("Guardate l'obiettivo!")
+                    .font(.system(size: 34, weight: .bold))
+            }
+            .foregroundStyle(Palette.paper)
+            .frame(width: space.size.width, height: space.size.height)
+        }
+        .background(Palette.night.opacity(0.88).ignoresSafeArea())
     }
 
     private var countdown: some View {
@@ -223,7 +253,7 @@ struct BoothView: View {
 
     private func countText(at date: Date) -> String {
         guard let next = model.nextShot else { return " " }
-        return "\(min(3, max(1, Int(ceil(next.timeIntervalSince(date))))))"
+        return "\(min(max(3, camera.interval), max(1, Int(ceil(next.timeIntervalSince(date))))))"
     }
 
     private var review: some View {

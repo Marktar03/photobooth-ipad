@@ -31,7 +31,7 @@ final class BoothModel: ObservableObject {
     @Published private(set) var wasPrinted = true
     @Published private(set) var saveFailed = false
 
-    private let camera: CanonCamera
+    private let camera: CameraHub
     private let printer: ThermalPrinter
     private var photos: [UIImage] = []
     private var isSaved = false
@@ -39,7 +39,7 @@ final class BoothModel: ObservableObject {
     private var stripDate = Date()
     private var visit = 0
 
-    init(camera: CanonCamera, printer: ThermalPrinter) {
+    init(camera: CameraHub, printer: ThermalPrinter) {
         self.camera = camera
         self.printer = printer
     }
@@ -52,19 +52,20 @@ final class BoothModel: ObservableObject {
         }
         #endif
         StripSaver.requestPermission()
-        camera.start()
+        camera.canon.start()
         printer.start()
         updateLive()
     }
 
     func updateLive() {
-        camera.setLive(step == .welcome && !isCovered)
+        camera.setLive(!isCovered && (step == .welcome || (step == .shooting && camera.showsLiveWhileShooting)))
     }
 
     /// Vale sia per "Scatto" sia per "Rifai".
     func shoot() {
         guard step != .shooting, step != .receiving, step != .saving, step != .printing else { return }
         visit += 1
+        camera.lock()
         stripDate = Date()
         show([])
         isSaved = false
@@ -75,7 +76,6 @@ final class BoothModel: ObservableObject {
         Task {
             do {
                 let result = try await camera.shootBurst(
-                    count: 4, interval: 3, firstDelay: 3,
                     onNext: { index, date in
                         self.shotIndex = index
                         self.nextShot = date
@@ -186,12 +186,10 @@ final class BoothModel: ObservableObject {
 
     private func showDemo(_ name: String) {
         let samples = Self.demoPhotos()
-        if name.hasPrefix("welcome") {
-            let strip = StripRenderer.strip(samples, style: .color)
-            let side = CGFloat(strip.cgImage!.width)
-            let crop = CGRect(x: 0, y: CGFloat(strip.cgImage!.height) - side * 330 / 360, width: side, height: side * 330 / 360)
-            camera.live.frame = UIImage(cgImage: strip.cgImage!.cropping(to: crop)!)
-            camera.live.state = .running
+        camera.isDemo = true
+        if name.hasPrefix("welcome") || name == "shooting" {
+            camera.canon.live.frame = samples[0]
+            camera.canon.live.state = .running
         }
         if name == "welcome-land" {
             let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
@@ -200,7 +198,7 @@ final class BoothModel: ObservableObject {
         switch name {
         case "shooting":
             shotIndex = 1
-            nextShot = Date().addingTimeInterval(3600)
+            nextShot = Date().addingTimeInterval(60)
             step = .shooting
         case "print": step = .review; preview = StripRenderer.strip(samples, style: .print)
         case "review": show(samples); step = .review

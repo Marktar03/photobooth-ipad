@@ -10,7 +10,7 @@ struct GalleryView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Le vostre strisce")
+                Text("Le vostre foto")
                     .font(.system(size: 42, weight: .bold, design: .serif))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)

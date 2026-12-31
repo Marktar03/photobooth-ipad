@@ -3,12 +3,12 @@ import UIKit
 
 @main
 struct PhotoboothApp: App {
-    @StateObject private var camera: CanonCamera
+    @StateObject private var camera: CameraHub
     @StateObject private var printer: ThermalPrinter
     @StateObject private var booth: BoothModel
 
     init() {
-        let camera = CanonCamera()
+        let camera = CameraHub()
         let printer = ThermalPrinter()
         _camera = StateObject(wrappedValue: camera)
         _printer = StateObject(wrappedValue: printer)

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
+    @ObservedObject var hub: CameraHub
     @ObservedObject var camera: CanonCamera
     @ObservedObject var printer: ThermalPrinter
     @ObservedObject var log: DiagnosticLog
@@ -9,12 +10,13 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             Form {
+                shootingSection
                 cameraSection
                 printerSection
                 stripSection
                 logSection
             }
-            .navigationTitle("Pannello di controllo")
+            .navigationTitle("Impostazioni")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Chiudi") { dismiss() }
@@ -23,8 +25,36 @@ struct ContentView: View {
         }
     }
 
+    private var shootingSection: some View {
+        Section {
+            Picker("Fotocamera", selection: $hub.choice) {
+                Text("Automatica").tag(CameraHub.automatic)
+                Text("Canon").tag(CameraHub.canonID)
+                ForEach(hub.ipad.devices, id: \.uniqueID) { device in
+                    Text(IPadCamera.name(of: device)).tag(device.uniqueID)
+                }
+                if isChoiceMissing { Text("Fotocamera non collegata").tag(hub.choice) }
+            }
+            LabeledContent("In uso ora", value: hub.activeName)
+            Stepper(value: $hub.interval, in: 1...10) {
+                LabeledContent("Intervallo tra gli scatti",
+                               value: hub.interval == 1 ? "1 secondo" : "\(hub.interval) secondi")
+            }
+            Toggle("Diretta durante gli scatti", isOn: $hub.liveWhileShooting)
+        } header: {
+            Text("Scatti")
+        } footer: {
+            Text("Automatica usa la Canon quando è collegata e pronta, altrimenti la fotocamera frontale dell'iPad. Con la Canon e l'autofocus è meglio non scendere sotto i 3 secondi.")
+        }
+    }
+
+    private var isChoiceMissing: Bool {
+        hub.choice != CameraHub.automatic && hub.choice != CameraHub.canonID
+            && !hub.ipad.devices.contains { $0.uniqueID == hub.choice }
+    }
+
     private var cameraSection: some View {
-        Section("1. Canon") {
+        Section("Canon") {
             LabeledContent("Stato", value: camera.status)
             Button("Collega la Canon") { camera.start() }
                 .disabled(camera.isConnected)
@@ -35,7 +65,7 @@ struct ContentView: View {
     }
 
     private var printerSection: some View {
-        Section("2. Stampantina") {
+        Section("Stampantina") {
             LabeledContent("Stato", value: printer.status)
             Button("Collega la stampantina") { printer.start() }
                 .disabled(printer.isReady)
@@ -54,7 +84,7 @@ struct ContentView: View {
     }
 
     private var stripSection: some View {
-        Section("3. Striscia") {
+        Section("Prova striscia con la Canon") {
             if camera.photos.isEmpty {
                 Text("Le ultime quattro foto ricevute compaiono qui.")
                     .foregroundStyle(.secondary)

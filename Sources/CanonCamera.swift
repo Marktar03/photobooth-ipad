@@ -1,6 +1,5 @@
 import Foundation
 import ImageCaptureCore
-import ImageIO
 import UIKit
 
 struct AppError: LocalizedError {
@@ -39,6 +38,10 @@ final class CanonCamera: NSObject, ObservableObject {
     let live = LiveFeed()
     /// Impostata dall'interfaccia quando il riquadro è visibile.
     var wantsLive = false
+    /// Una sequenza con la diretta accesa non ha dato tutte le foto: si torna al metodo classico.
+    @Published var liveShotsFailed = false
+    /// La diretta non funziona proprio con questa macchina o impostazione.
+    private var liveBroken = false
     private var liveOn = false
     private var liveSince = Date()
     private var liveLastFrame = Date()
@@ -131,6 +134,7 @@ final class CanonCamera: NSObject, ObservableObject {
             let preferCard = UserDefaults.standard.object(forKey: "usesCard") as? Bool ?? true
             try await setDestination(card: hasCard && preferCard)
 
+            liveBroken = false
             canShoot = true
             status = "Pronta"
             startPolling()
@@ -271,6 +275,7 @@ final class CanonCamera: NSObject, ObservableObject {
             }
         } catch {
             logLine("Live view non disponibile: \(error.localizedDescription)")
+            liveBroken = true
             await stopLive()
             if wantsLive { live.frame = nil; live.state = .unavailable }
         }
@@ -284,15 +289,30 @@ final class CanonCamera: NSObject, ObservableObject {
         logLine("Live view spenta: \(String(code ?? 0, radix: 16))")
     }
 
-    /// Prende il controllo della Canon per scattare e abbassa lo specchio.
+    /// Aspetta fino all'istante indicato, continuando a mostrare la diretta se richiesta.
     @MainActor
-    private func beginShooting() async throws {
+    private func wait(until date: Date, live: Bool) async throws {
+        while true {
+            let remaining = date.timeIntervalSinceNow
+            guard remaining > 0 else { return }
+            guard live, wantsLive, !liveBroken, remaining > 0.15 else {
+                try await Task.sleep(nanoseconds: UInt64(remaining * 1e9))
+                return
+            }
+            await updateLive()
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    /// Prende il controllo della Canon per scattare. Senza diretta abbassa lo specchio.
+    @MainActor
+    private func beginShooting(keepLive: Bool = false) async throws {
         shutterWaiting = true
         defer { shutterWaiting = false }
         while isBusy { try await Task.sleep(nanoseconds: 20_000_000) }
         guard canShoot else { throw AppError("La Canon non è pronta") }
         isBusy = true
-        if liveOn {
+        if liveOn, !keepLive {
             await stopLive()
             try? await Task.sleep(nanoseconds: 400_000_000)
         }
@@ -366,10 +386,10 @@ final class CanonCamera: NSObject, ObservableObject {
     /// Scatta una sequenza a intervalli regolari e poi riceve tutte le foto.
     /// Gli scatti hanno la precedenza sul trasferimento, così il ritmo resta costante.
     @MainActor
-    func shootBurst(count: Int, interval: Double, firstDelay: Double,
+    func shootBurst(count: Int, interval: Double, firstDelay: Double, live useLive: Bool,
                     onNext: (Int, Date) -> Void, onShot: (Int) -> Void,
                     onPhotos: ([UIImage]) -> Void) async throws -> [UIImage] {
-        try await beginShooting()
+        try await beginShooting(keepLive: useLive)
         defer { isBusy = false }
         do {
             _ = try await receivePending()
@@ -379,14 +399,22 @@ final class CanonCamera: NSObject, ObservableObject {
             var due = Date().addingTimeInterval(firstDelay)
             for index in 0..<count {
                 onNext(index, due)
-                let lead = autofocus ? 1.3 : 0.15
-                let wait = due.timeIntervalSinceNow - lead
-                if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
-                try await pressShutter(at: due)
+                let withLive = useLive && !liveBroken
+                let lead = autofocus ? min(withLive ? 1.8 : 1.3, interval * 0.6) : 0.15
+                try await wait(until: due.addingTimeInterval(-lead), live: withLive)
+                if withLive, liveOn {
+                    try await pressShutterLive(at: due)
+                } else {
+                    try await pressShutter(at: due)
+                }
                 logLine("Scatto \(index + 1), ritardo \(String(format: "%.2f", -due.timeIntervalSinceNow)) s")
                 onShot(index)
                 due = max(due.addingTimeInterval(interval), Date().addingTimeInterval(interval - 0.3))
             }
+
+            // Il trasferimento è più veloce con la diretta spenta.
+            let usedLive = liveOn
+            await stopLive()
 
             var progress = Date()
             var nextSearch = 6.0
@@ -406,7 +434,12 @@ final class CanonCamera: NSObject, ObservableObject {
                     try await Task.sleep(nanoseconds: 150_000_000)
                 }
             }
-            if incoming.isEmpty { _ = try await switchDestination() }
+            if incoming.count < count, usedLive {
+                logLine("Mancano foto con la diretta accesa: la prossima sequenza sarà senza")
+                liveShotsFailed = true
+            } else if incoming.isEmpty {
+                _ = try await switchDestination()
+            }
             guard incoming.count >= count else {
                 throw AppError("Sono arrivate \(incoming.count) foto su \(count)")
             }
@@ -449,6 +482,26 @@ final class CanonCamera: NSObject, ObservableObject {
         } catch where autofocus {
             logLine("Riprovo senza autofocus: \(error.localizedDescription)")
             try await press(at: due, focus: false)
+        }
+    }
+
+    /// Scatto con la diretta accesa. Prima mette a fuoco, poi scatta senza aspettare
+    /// la conferma del fuoco, così la foto parte comunque.
+    @MainActor
+    private func pressShutterLive(at due: Date) async throws {
+        if autofocus {
+            let half = try await sendWhenFree(EOS.releaseOn, [1, 0])
+            try await wait(until: due.addingTimeInterval(-0.3), live: half.code == PTPCode.ok)
+            _ = try await send(EOS.releaseOff, [1])
+        }
+        do {
+            try await press(at: due, focus: false)
+        } catch {
+            logLine("Scatto in diretta rifiutato, passo al metodo classico: \(error.localizedDescription)")
+            liveShotsFailed = true
+            await stopLive()
+            try await Task.sleep(nanoseconds: 400_000_000)
+            try await pressShutter(at: Date().addingTimeInterval(autofocus ? 0.7 : 0.1))
         }
     }
 
@@ -590,24 +643,17 @@ final class CanonCamera: NSObject, ObservableObject {
 
     /// Decodifica JPEG e RAW, già raddrizzati e ridotti a una misura comoda.
     private func accept(_ data: Data, name: String, onCard: Bool) -> Bool {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2400
-        ]
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        guard let photo = decodePhoto(data) else {
             logLine("Immagine non leggibile: \(name), \(data.count) byte, \(data.hexPreview)")
             return false
         }
         if onCard { seen[base(name)] = Date() }
         if name.lowercased().hasSuffix(".cr2") { lastRAW = (base(name), Date()) }
-        let photo = UIImage(cgImage: image)
         incoming.append((base(name), photo))
         if incoming.count > 8 { incoming.removeFirst() }
         photos.append(photo)
         if photos.count > 4 { photos.removeFirst(photos.count - 4) }
-        logLine("Foto ricevuta: \(name), \(image.width)×\(image.height)")
+        logLine("Foto ricevuta: \(name), \(Int(photo.size.width))×\(Int(photo.size.height))")
         return true
     }
 
