@@ -53,6 +53,10 @@ final class CanonCamera: NSObject, ObservableObject {
     private var lastRAW: (name: String, date: Date)?
     /// Nomi dei file già presi dalla scheda, per non riceverli due volte.
     private var seen: [String: Date] = [:]
+    /// File già presenti sulla scheda. L'elenco è lento se la scheda è piena,
+    /// quindi si legge a macchina ferma e mai fra il pulsante e il primo scatto.
+    private var knownHandles: Set<UInt32>?
+    private var needsCardList = true
     /// Foto arrivate durante la sequenza in corso.
     private var incoming: [(name: String, image: UIImage)] = []
     /// File annunciati da iPadOS invece che dalla Canon, in attesa di essere letti.
@@ -149,6 +153,7 @@ final class CanonCamera: NSObject, ObservableObject {
     @MainActor
     private func setDestination(card: Bool) async throws {
         usesCard = card
+        needsCardList = card
         var property = Data()
         property.appendLE(UInt32(12))
         property.appendLE(EOS.propCaptureDestination)
@@ -187,6 +192,7 @@ final class CanonCamera: NSObject, ObservableObject {
                 guard let self, self.canShoot, !Task.isCancelled else { return }
                 if self.isBusy || self.shutterWaiting { continue }
                 self.isBusy = true
+                await self.readCardListIfNeeded()
                 await self.updateLive()
                 do {
                     if Date().timeIntervalSince(lastEvents) > 0.8, !self.shutterWaiting {
@@ -327,7 +333,7 @@ final class CanonCamera: NSObject, ObservableObject {
         status = "Scatto…"
         do {
             _ = try await receivePending()
-            let before = usesCard ? await cardHandles() : nil
+            await readCardListIfNeeded()
             try await pressShutter(at: Date().addingTimeInterval(autofocus ? 0.6 : 0.1))
             status = "Ricevo la foto…"
             let start = Date()
@@ -339,9 +345,9 @@ final class CanonCamera: NSObject, ObservableObject {
                     return
                 }
                 // La Canon non ha annunciato nulla: cerca il file nuovo sulla scheda.
-                if let before, Date().timeIntervalSince(start) > nextSearch {
+                if usesCard, Date().timeIntervalSince(start) > nextSearch {
                     nextSearch += 5
-                    if try await receiveNewFiles(before: before) {
+                    if try await receiveNewFiles() {
                         rememberDestination()
                         status = "Pronta"
                         return
@@ -371,14 +377,28 @@ final class CanonCamera: NSObject, ObservableObject {
     }
 
     @MainActor
-    private func receiveNewFiles(before: Set<UInt32>) async throws -> Bool {
-        guard let now = await cardHandles() else { return false }
-        let new = now.subtracting(before).sorted()
+    private func readCardListIfNeeded() async {
+        guard usesCard, needsCardList else { return }
+        needsCardList = false
+        let start = Date()
+        knownHandles = await cardHandles()
+        logLine("Elenco scheda: \(knownHandles?.count ?? 0) elementi in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+    }
+
+    @MainActor
+    private func receiveNewFiles() async throws -> Bool {
+        guard let known = knownHandles, let now = await cardHandles() else { return false }
+        let new = now.subtracting(known).sorted()
         logLine("Ricerca sulla scheda: \(now.count) elementi, \(new.count) nuovi")
         var objects: [EOSObject] = []
         for handle in new {
             let info = try await send(PTPCode.getObjectInfo, [handle])
-            if let object = PTP.objectInfo(info.data, handle: handle) { objects.append(object) }
+            guard let object = PTP.objectInfo(info.data, handle: handle) else { continue }
+            if seen[base(object.name)] == nil {
+                objects.append(object)
+            } else {
+                knownHandles?.insert(handle)
+            }
         }
         return try await receive(objects, route: "ricerca sulla scheda")
     }
@@ -392,9 +412,11 @@ final class CanonCamera: NSObject, ObservableObject {
         try await beginShooting(keepLive: useLive)
         defer { isBusy = false }
         do {
+            let pressed = Date()
             _ = try await receivePending()
             incoming.removeAll()
-            let before = usesCard ? await cardHandles() : nil
+            await readCardListIfNeeded()
+            logLine("Preparazione sequenza: \(String(format: "%.1f", Date().timeIntervalSince(pressed))) s")
 
             var due = Date().addingTimeInterval(firstDelay)
             for index in 0..<count {
@@ -413,7 +435,9 @@ final class CanonCamera: NSObject, ObservableObject {
             }
 
             // Il trasferimento è più veloce con la diretta spenta.
+            // Prima però si lascia finire l'ultimo scatto: spegnerla subito può disturbare il flash.
             let usedLive = liveOn
+            if liveOn { try await Task.sleep(nanoseconds: 1_500_000_000) }
             await stopLive()
 
             var progress = Date()
@@ -421,10 +445,10 @@ final class CanonCamera: NSObject, ObservableObject {
             while incoming.count < count, Date().timeIntervalSince(progress) < 20 {
                 let had = incoming.count
                 _ = try await receivePending()
-                if incoming.count == had, let before,
+                if incoming.count == had, usesCard,
                    Date().timeIntervalSince(progress) > nextSearch {
                     nextSearch += 5
-                    _ = try await receiveNewFiles(before: before)
+                    _ = try await receiveNewFiles()
                 }
                 if incoming.count > had {
                     progress = Date()
@@ -449,6 +473,8 @@ final class CanonCamera: NSObject, ObservableObject {
         } catch {
             status = "Errore: \(error.localizedDescription)"
             logLine("Sequenza fallita: \(error)")
+            // Le foto di questa sequenza non devono finire nella prossima.
+            needsCardList = usesCard
             throw error
         }
     }
@@ -456,7 +482,7 @@ final class CanonCamera: NSObject, ObservableObject {
     private func orderedIncoming(_ count: Int) -> [UIImage] {
         let distinct = Set(incoming.map { $0.name }).count == incoming.count
         let ordered = distinct ? incoming.sorted { $0.name < $1.name } : incoming
-        return ordered.prefix(count).map { $0.image }
+        return ordered.suffix(count).map { $0.image }
     }
 
     private func rememberDestination() {
@@ -576,6 +602,8 @@ final class CanonCamera: NSObject, ObservableObject {
             }
             if object.inCameraMemory {
                 _ = try await send(EOS.transferComplete, [object.handle])
+            } else {
+                knownHandles?.insert(object.handle)
             }
         }
         return received
@@ -665,6 +693,8 @@ final class CanonCamera: NSObject, ObservableObject {
         catalogReady = false
         isBusy = false
         liveOn = false
+        knownHandles = nil
+        needsCardList = true
         live.frame = nil
         live.state = wantsLive ? .starting : .off
         systemFiles.removeAll()

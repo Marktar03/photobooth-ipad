@@ -64,7 +64,7 @@ struct ContentView: View {
         } header: {
             Text("Scatti")
         } footer: {
-            Text("Automatica usa la Canon quando è collegata e pronta, altrimenti la fotocamera frontale dell'iPad. Con la Canon e l'autofocus è meglio non scendere sotto i 3 secondi.")
+            Text("Automatica usa la Canon quando è collegata e pronta, altrimenti la fotocamera frontale dell'iPad. Con la Canon e l'autofocus è meglio non scendere sotto i 3 secondi; con il flash servono circa 5 secondi, per dargli il tempo di ricaricarsi.")
         }
     }
 
